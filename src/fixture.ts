@@ -28,6 +28,11 @@ export const FIXTURE_RULES: SafeRules = loadSafeRules(JSON.stringify({
   maxDiffLines: 200,
 }));
 
+/** The fixture issues FIX-1 .. FIX-<count>, all in the fixture file. */
+export function fixtureIssues(count: number): SonarIssue[] {
+  return Array.from({ length: count }, (_, index) => ({ ...FIXTURE_ISSUE, key: `FIX-${String(index + 1)}` }));
+}
+
 /** What the fixture recorded, for assertions and the run summary. */
 export interface FixtureState {
   readonly branches: Set<string>;

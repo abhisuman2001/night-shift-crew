@@ -1,17 +1,24 @@
 import { join } from "node:path";
 import { CheckpointStore } from "./checkpoint-store.js";
 import { loadConfig, missingLiveSettings } from "./config.js";
-import { createFixtureWorld, fixturePorts } from "./fixture.js";
+import { createFixtureWorld, fixtureIssues, fixturePorts } from "./fixture.js";
 import { RunLogger } from "./logger.js";
 import { runShift } from "./shift.js";
 
 interface Args {
   readonly fixture: boolean;
   readonly dryRun: boolean;
+  /** Fixture issues to run (--issues N, default 1). */
+  readonly issues: number;
 }
 
 function parseArgs(argv: readonly string[]): Args {
-  return { fixture: argv.includes("--fixture"), dryRun: argv.includes("--dry-run") };
+  const at = argv.indexOf("--issues");
+  const issues = at === -1 ? 1 : Number(argv[at + 1]);
+  if (!Number.isInteger(issues) || issues < 1) {
+    throw new Error("--issues needs a positive integer");
+  }
+  return { fixture: argv.includes("--fixture"), dryRun: argv.includes("--dry-run"), issues };
 }
 
 /**
@@ -32,7 +39,7 @@ async function main(): Promise<number> {
     console.error(`${detail} Use --fixture for the offline run.`);
     return 2;
   }
-  const world = createFixtureWorld();
+  const world = createFixtureWorld({ issues: fixtureIssues(args.issues) });
   const summary = await runShift({
     issues: world.issues,
     rules: world.rules,
