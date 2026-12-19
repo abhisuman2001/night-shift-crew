@@ -79,6 +79,21 @@ function applySaved(state: FixtureState, saved: SavedFixture): void {
   state.current = saved.current;
 }
 
+/** Renames over the state file, retrying briefly: Windows can refuse a rename (EPERM) while the file is briefly held. */
+function replaceFile(temp: string, target: string): void {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      renameSync(temp, target);
+      return;
+    } catch (error) {
+      if (attempt >= 10 || (error as { code?: string }).code !== "EPERM") {
+        throw error;
+      }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+    }
+  }
+}
+
 /** What the fixture recorded, for assertions and the run summary. */
 export interface FixtureState {
   readonly branches: Set<string>;
@@ -129,7 +144,7 @@ export function createFixtureWorld(options: { readonly gateStatus?: string; read
     }
     const temp = `${options.statePath}.tmp`;
     writeFileSync(temp, JSON.stringify(toSaved(state)), "utf8");
-    renameSync(temp, options.statePath);
+    replaceFile(temp, options.statePath);
   };
   const sha = (): string => `sha-${String(state.commits.length)}`;
   const git = {
@@ -224,9 +239,9 @@ export function createFixtureWorld(options: { readonly gateStatus?: string; read
 }
 
 /** Port factory over a fixture world: each issue gets its own ports, logged to the given sink. */
-export function fixturePorts(world: FixtureWorld, options: { readonly dryRun: boolean; readonly log: ShiftLog }): (issue: SonarIssue) => IssuePorts {
-  return (issue) =>
-    createIssuePorts({
+export function fixturePorts(world: FixtureWorld, options: { readonly dryRun: boolean; readonly log: ShiftLog; readonly stepDelayMs?: number }): (issue: SonarIssue) => IssuePorts {
+  return (issue) => {
+    const ports = createIssuePorts({
       issue,
       git: world.git,
       gh: world.gh,
@@ -245,4 +260,18 @@ export function fixturePorts(world: FixtureWorld, options: { readonly dryRun: bo
       sleep: () => Promise.resolve(),
       log: options.log,
     });
+    const delayMs = options.stepDelayMs ?? 0;
+    if (delayMs === 0) {
+      return ports;
+    }
+    return Object.fromEntries(Object.entries(ports).map(([step, port]) => [step, slowed(port, delayMs)])) as unknown as IssuePorts;
+  };
+}
+
+/** Wraps a step port so each call waits delayMs first, which makes each step visible in a demo run. */
+function slowed<A extends unknown[], R>(port: (...args: A) => Promise<R>, delayMs: number): (...args: A) => Promise<R> {
+  return async (...args: A) => {
+    await new Promise<void>((resolve) => setTimeout(resolve, delayMs));
+    return port(...args);
+  };
 }

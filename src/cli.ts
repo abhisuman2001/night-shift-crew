@@ -37,17 +37,13 @@ async function main(): Promise<number> {
   await logger.event("process.started", { mode: args.fixture ? "fixture" : "live", dryRun: args.dryRun });
   // Test hook: NIGHTSHIFT_CRASH_AT=<issueKey>:<step> exits with 137 right after that step's checkpoint is written.
   const crash = parseCrashPoint(process.env["NIGHTSHIFT_CRASH_AT"]);
-  const store = new CheckpointStore(
-    join(runDir, "checkpoints"),
-    crash === undefined
-      ? undefined
-      : async (key, checkpoint) => {
-          if (key === crash.issueKey && checkpoint.completedNodeIds.includes(crash.step)) {
-            await logger.event("crash.injected", { issue: key, step: crash.step });
-            process.exit(137);
-          }
-        },
-  );
+  const store = new CheckpointStore(join(runDir, "checkpoints"), async (key, checkpoint) => {
+    await logger.event("checkpoint.saved", { issue: key, completed: checkpoint.completedNodeIds.join(",") });
+    if (crash !== undefined && key === crash.issueKey && checkpoint.completedNodeIds.includes(crash.step)) {
+      await logger.event("crash.injected", { issue: key, step: crash.step });
+      process.exit(137);
+    }
+  });
   if (!args.fixture) {
     const missing = missingLiveSettings(config);
     const detail = missing.length > 0 ? `Missing settings: ${missing.join(", ")}.` : "Live wiring is not in this build.";
@@ -58,6 +54,10 @@ async function main(): Promise<number> {
     issues: fixtureIssues(args.issues),
     statePath: args.persistFixture ? join(runDir, "fixture-world.json") : undefined,
   });
+  const stepDelayMs = Number(process.env["NIGHTSHIFT_FIXTURE_STEP_DELAY_MS"] ?? 0);
+  if (!Number.isFinite(stepDelayMs) || stepDelayMs < 0) {
+    throw new Error("NIGHTSHIFT_FIXTURE_STEP_DELAY_MS needs a non-negative number");
+  }
   const summary = await runShift({
     issues: world.issues,
     rules: world.rules,
@@ -66,7 +66,7 @@ async function main(): Promise<number> {
     deadlineMs: Date.now() + config.shiftHours * 3_600_000,
     now: () => Date.now(),
     store,
-    makePorts: fixturePorts(world, { dryRun: args.dryRun, log: logger }),
+    makePorts: fixturePorts(world, { dryRun: args.dryRun, log: logger, stepDelayMs }),
     log: logger,
   });
   console.log(JSON.stringify(summary, null, 2));

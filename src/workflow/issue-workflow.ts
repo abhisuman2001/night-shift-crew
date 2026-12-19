@@ -121,7 +121,8 @@ export async function runIssueWorkflow(options: RunIssueOptions): Promise<IssueR
   const output = resumed
     ? await runner.resume(workflow.workflow, input, { checkpoint: saved })
     : await runner.run(workflow.workflow, input);
-  const mergeStep = output.steps.find((step) => step.nodeId === "merge_or_close");
+  // A resumed run keeps the failed attempt's record too; the last record is the attempt that finished.
+  const mergeStep = [...output.steps].reverse().find((step) => step.nodeId === "merge_or_close");
   const terminal = stringField(contentOf(mergeStep?.output), "terminal");
   const error = output.status === "succeeded" ? undefined : extractError(output.output, output.steps);
   return {

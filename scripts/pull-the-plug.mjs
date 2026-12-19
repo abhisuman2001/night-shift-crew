@@ -1,6 +1,7 @@
 // M4 pull-the-plug test. Runs the fixture shift (3 issues) as a child process with a fresh runs/ folder.
 // Default mode: crash via NIGHTSHIFT_CRASH_AT at a random step of FIX-2 (exit 137 after that checkpoint).
-// --hard mode: SIGKILL the child after a random delay instead, for the demo video.
+// --hard mode: SIGKILL the child as soon as FIX-2 checkpoints a random step that is not its last. Each step takes
+// NIGHTSHIFT_FIXTURE_STEP_DELAY_MS (400 in this mode), so the kill lands while the next step is in flight.
 import { spawn } from "node:child_process";
 import { readdir, readFile, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -12,23 +13,35 @@ const CRASH_ISSUE = "FIX-2";
 const STEPS = ["branch", "fix", "checks", "push", "open_pr", "gate", "merge_or_close"];
 const ISSUE_KEYS = Array.from({ length: ISSUE_COUNT }, (_, index) => `FIX-${String(index + 1)}`);
 const HARD = process.argv.includes("--hard");
-// The hard kill lands 0-150 ms after the first FIX-2 step starts, so it always hits the issue under test.
-const HARD_KILL_MIN_MS = 0;
-const HARD_KILL_MAX_MS = 150;
+const HARD_STEP_DELAY_MS = "400";
 
-/** True once the child has logged the first step of the crash issue in runs/<date>/run.jsonl. */
-async function crashIssueStarted() {
+/** Parsed events in runs/<date>/run.jsonl so far; empty until the child creates the run folder. */
+async function readRunLog() {
   try {
     const [date] = await readdir(join(root, "runs"));
-    const log = await readFile(join(root, "runs", date, "run.jsonl"), "utf8");
-    return log.includes(`"kind":"step.started","issue":"${CRASH_ISSUE}"`);
+    const text = await readFile(join(root, "runs", date, "run.jsonl"), "utf8");
+    return text
+      .split("\n")
+      .filter((line) => line.trim() !== "")
+      .flatMap((line) => {
+        try {
+          return [JSON.parse(line)];
+        } catch {
+          return [];
+        }
+      });
   } catch {
-    return false;
+    return [];
   }
 }
 
-/** Runs one fixture shift as a child process. With killAfterMs, sends SIGKILL that many ms after the crash issue starts. */
-function runShift(env, killAfterMs) {
+/** True once FIX-2 has checkpointed the given step (the checkpoint.saved event lists the completed steps). */
+function checkpointedStep(events, step) {
+  return events.some((event) => event.kind === "checkpoint.saved" && event.issue === CRASH_ISSUE && String(event.completed).split(",").includes(step));
+}
+
+/** Runs one fixture shift as a child process. With shouldKill, polls the run log and sends SIGKILL once shouldKill(events) is true. */
+function runShift(env, shouldKill) {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, ["--import", "tsx", "src/cli.ts", "--fixture", "--issues", String(ISSUE_COUNT), "--persist-fixture"], {
       cwd: root,
@@ -38,18 +51,20 @@ function runShift(env, killAfterMs) {
     let output = "";
     let killed = false;
     let done = false;
-    let timer;
+    let busy = false;
     const poll =
-      killAfterMs === undefined
+      shouldKill === undefined
         ? undefined
         : setInterval(() => {
-            void crashIssueStarted().then((exists) => {
-              if (exists && !done && timer === undefined) {
-                clearInterval(poll);
-                timer = setTimeout(() => {
-                  killed = true;
-                  child.kill("SIGKILL");
-                }, killAfterMs);
+            if (busy || done) {
+              return;
+            }
+            busy = true;
+            void readRunLog().then((events) => {
+              busy = false;
+              if (!done && !killed && shouldKill(events)) {
+                killed = true;
+                child.kill("SIGKILL");
               }
             });
           }, 25);
@@ -62,13 +77,11 @@ function runShift(env, killAfterMs) {
     child.on("error", (error) => {
       done = true;
       clearInterval(poll);
-      clearTimeout(timer);
       reject(error);
     });
     child.on("close", (code, signal) => {
       done = true;
       clearInterval(poll);
-      clearTimeout(timer);
       resolve({ code, signal, output, killed });
     });
   });
@@ -104,11 +117,8 @@ async function readCheckpoints(dir) {
 }
 
 /** The restarted run must log a resume from the expected step of the crash issue. */
-function checkResume(events, expectedStep, finishedBeforeKill) {
+function checkResume(events, expectedStep) {
   const resumed = events.filter((event) => event.kind === "issue.resumed" && event.issue === CRASH_ISSUE);
-  if (finishedBeforeKill) {
-    return resumed.length === 0 ? [] : [`${CRASH_ISSUE} finished before the kill but was resumed`];
-  }
   if (resumed.length !== 1) {
     return [`expected one resume of ${CRASH_ISSUE}, found ${String(resumed.length)}`];
   }
@@ -174,13 +184,15 @@ async function main() {
   const base = { ...process.env };
   delete base.NIGHTSHIFT_CRASH_AT;
   let crashStep = null;
+  let killStep = null;
   if (HARD) {
-    const delay = HARD_KILL_MIN_MS + Math.floor(Math.random() * (HARD_KILL_MAX_MS - HARD_KILL_MIN_MS));
-    console.log(`kill mode: SIGKILL after ${String(delay)} ms`);
-    const killed = await runShift(base, delay);
+    base.NIGHTSHIFT_FIXTURE_STEP_DELAY_MS = HARD_STEP_DELAY_MS;
+    killStep = STEPS.slice(0, -1)[Math.floor(Math.random() * (STEPS.length - 1))];
+    console.log(`kill mode: SIGKILL once ${CRASH_ISSUE} checkpoints ${killStep}`);
+    const killed = await runShift(base, (events) => checkpointedStep(events, killStep));
     if (!killed.killed) {
       process.stdout.write(killed.output);
-      console.log(`FAIL: shift finished before the ${String(delay)} ms kill, so nothing was pulled`);
+      console.log(`FAIL: ${CRASH_ISSUE} finished before it checkpointed ${killStep}, so there was nothing to kill`);
       return 1;
     }
     console.log("first run: killed with SIGKILL");
@@ -196,14 +208,8 @@ async function main() {
     }
   }
   const dir = await readRunDir();
-  const firstEvents = await readEvents(dir);
-  const finishedBeforeKill = firstEvents.some((event) => event.kind === "issue.finished" && event.issue === CRASH_ISSUE);
   const completed = await readCheckpoints(dir);
-  const expectedStep = HARD ? (completed[CRASH_ISSUE].at(-1) ?? null) : crashStep;
-  if (HARD && !finishedBeforeKill && expectedStep === null) {
-    console.log(`FAIL: killed before any ${CRASH_ISSUE} step finished, so there is no step to resume from`);
-    return 1;
-  }
+  const expectedStep = HARD ? killStep : crashStep;
   const restarted = await runShift(base);
   process.stdout.write(restarted.output);
   console.log(`restart: code=${String(restarted.code)} signal=${String(restarted.signal)}`);
@@ -211,7 +217,7 @@ async function main() {
   const world = await readWorld(dir);
   const failures = [
     ...(restarted.code === 0 ? [] : [`restart exited ${String(restarted.code)}`]),
-    ...checkResume(events, expectedStep, finishedBeforeKill),
+    ...checkResume(events, expectedStep),
     ...checkTerminals(events),
     ...checkNoRerun(events, completed),
     ...checkGithub(world),
@@ -220,7 +226,7 @@ async function main() {
     console.log(`FAIL: ${failures.join("; ")}`);
     return 1;
   }
-  const resumePoint = finishedBeforeKill ? `${CRASH_ISSUE} had already finished` : `resumed ${CRASH_ISSUE} from ${String(expectedStep)}`;
+  const resumePoint = `resumed ${CRASH_ISSUE} from ${String(expectedStep)}`;
   console.log(`PASS (${HARD ? "hard" : "hook"}): ${resumePoint}; ${String(ISSUE_KEYS.length)} issues with one terminal each; no finished step re-ran; one PR and one commit per branch`);
   return 0;
 }
