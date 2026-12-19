@@ -81,4 +81,15 @@ export class GitClient {
   async push(remote: string, branch: string): Promise<void> {
     await this.git(["push", remote, branch]);
   }
+
+  /**
+   * Makes the clone match origin/<base> exactly, for the start of a new issue. It discards whatever the last issue
+   * left in the clone; the clone is the crew's own, never the user's checkout.
+   */
+  async syncTo(remote: string, base: string): Promise<void> {
+    await this.git(["checkout", "-f", base]);
+    await this.git(["fetch", remote, base]);
+    await this.git(["reset", "--hard", `${remote}/${base}`]);
+    await this.git(["clean", "-fd"]);
+  }
 }

@@ -1,0 +1,37 @@
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { attemptedKeys, readLedger, recordAttempt } from "../src/ledger.js";
+
+let dir: string;
+
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), "ledger-"));
+});
+
+afterEach(async () => {
+  await rm(dir, { recursive: true, force: true });
+});
+
+describe("attempted ledger", () => {
+  it("reads a missing file as an empty ledger", async () => {
+    expect(await readLedger(join(dir, "attempted.json"))).toEqual({});
+  });
+
+  it("keeps earlier entries when a new one is recorded", async () => {
+    const path = join(dir, "runs", "attempted.json");
+    await recordAttempt(path, "AX1", { status: "succeeded", terminal: "draft-only", at: "2026-12-19T01:00:00Z" });
+    await recordAttempt(path, "AX2", { status: "failed", terminal: undefined, at: "2026-12-19T02:00:00Z" });
+    const ledger = await readLedger(path);
+    expect(attemptedKeys(ledger)).toEqual(new Set(["AX1", "AX2"]));
+    expect(ledger["AX2"]?.status).toBe("failed");
+  });
+
+  it("leaves no temp file behind after a write", async () => {
+    const path = join(dir, "attempted.json");
+    await recordAttempt(path, "AX1", { status: "failed", terminal: undefined, at: "t" });
+    expect(JSON.parse(await readFile(path, "utf8"))).toHaveProperty("AX1");
+    await expect(readFile(`${path}.tmp`, "utf8")).rejects.toThrow();
+  });
+});

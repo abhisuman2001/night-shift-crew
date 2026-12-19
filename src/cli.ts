@@ -1,36 +1,122 @@
 import { join } from "node:path";
 import { CheckpointStore } from "./checkpoint-store.js";
-import { loadConfig, missingLiveSettings } from "./config.js";
+import { type CrewConfig, loadConfig, missingLiveSettings } from "./config.js";
 import { createFixtureWorld, fixtureIssues, fixturePorts } from "./fixture.js";
 import { parseCrashPoint } from "./crash-point.js";
+import { createLiveWorld } from "./live.js";
+import { attemptedKeys, LEDGER_PATH, readLedger, recordAttempt } from "./ledger.js";
 import { RunLogger } from "./logger.js";
-import { runShift } from "./shift.js";
+import { buildScoutReport, formatScoutReport } from "./scout-report.js";
+import { runShift, type ShiftLog, type ShiftSummary } from "./shift.js";
 
 interface Args {
   readonly fixture: boolean;
   readonly dryRun: boolean;
+  /** Read-only: prints what Scout would pick tonight and the Needs-you list. Writes nothing. */
+  readonly scout: boolean;
   /** Fixture issues to run (--issues N, default 1). */
   readonly issues: number;
+  /** Caps the live run at N issues, below MAX_FIXES_PER_NIGHT when smaller. */
+  readonly max: number | undefined;
   /** Keeps the fixture's git and GitHub state in runs/<date>/fixture-world.json, so a restart finds it. */
   readonly persistFixture: boolean;
 }
 
-function parseArgs(argv: readonly string[]): Args {
-  const at = argv.indexOf("--issues");
-  const issues = at === -1 ? 1 : Number(argv[at + 1]);
-  if (!Number.isInteger(issues) || issues < 1) {
-    throw new Error("--issues needs a positive integer");
+function positiveFlag(argv: readonly string[], flag: string): number | undefined {
+  const at = argv.indexOf(flag);
+  if (at === -1) {
+    return undefined;
   }
-  return { fixture: argv.includes("--fixture"), dryRun: argv.includes("--dry-run"), issues, persistFixture: argv.includes("--persist-fixture") };
+  const value = Number(argv[at + 1]);
+  if (!Number.isInteger(value) || value < 1) {
+    throw new Error(`${flag} needs a positive integer`);
+  }
+  return value;
+}
+
+function parseArgs(argv: readonly string[]): Args {
+  return {
+    fixture: argv.includes("--fixture"),
+    dryRun: argv.includes("--dry-run"),
+    scout: argv.includes("--scout"),
+    issues: positiveFlag(argv, "--issues") ?? 1,
+    max: positiveFlag(argv, "--max"),
+    persistFixture: argv.includes("--persist-fixture"),
+  };
+}
+
+const silentLog: ShiftLog = { event: () => Promise.resolve() };
+
+/** Runs one scout pass against live Sonar and prints it. Opens no clone and touches no git or gh. */
+async function runScout(args: Args, config: CrewConfig): Promise<number> {
+  const missing = missingLiveSettings(config);
+  if (missing.length > 0) {
+    console.error(`Missing settings: ${missing.join(", ")}.`);
+    return 2;
+  }
+  const world = createLiveWorld({ config, runDir: join("runs", "scout"), dryRun: true, log: silentLog });
+  const issues = await world.sonar.searchOpenIssues(world.projectKey);
+  const cap = Math.min(config.maxFixesPerNight, args.max ?? config.maxFixesPerNight);
+  const attempted = attemptedKeys(await readLedger(LEDGER_PATH));
+  console.log(formatScoutReport(buildScoutReport(issues, world.rules, cap, attempted)));
+  return 0;
+}
+
+interface LiveInput {
+  readonly args: Args;
+  readonly config: CrewConfig;
+  readonly runDir: string;
+  readonly logger: RunLogger;
+  readonly store: CheckpointStore;
+}
+
+/** A real shift: clone, Sonar read, Scout, then each issue through its own checkpointed workflow. */
+async function runLive(input: LiveInput): Promise<number> {
+  const { args, config, runDir, logger, store } = input;
+  const missing = missingLiveSettings(config);
+  if (missing.length > 0) {
+    console.error(`Missing settings: ${missing.join(", ")}. Use --fixture for the offline run.`);
+    return 2;
+  }
+  const world = createLiveWorld({ config, runDir, dryRun: args.dryRun, log: logger });
+  await world.prepare();
+  const issues = await world.sonar.searchOpenIssues(world.projectKey);
+  const cap = Math.min(config.maxFixesPerNight, args.max ?? config.maxFixesPerNight);
+  const summary: ShiftSummary = await runShift({
+    issues,
+    rules: world.rules,
+    cap,
+    attempted: attemptedKeys(await readLedger(LEDGER_PATH)),
+    deadlineMs: Date.now() + config.shiftHours * 3_600_000,
+    now: () => Date.now(),
+    store,
+    makePorts: world.makePorts,
+    log: logger,
+  });
+  // A crashed issue stays out of the ledger so the next start resumes it; every other outcome is final.
+  for (const outcome of summary.outcomes) {
+    if (outcome.status !== "crashed") {
+      await recordAttempt(LEDGER_PATH, outcome.key, {
+        status: outcome.status,
+        terminal: outcome.terminal,
+        at: new Date().toISOString(),
+      });
+    }
+  }
+  console.log(JSON.stringify(summary, null, 2));
+  return summary.outcomes.every((outcome) => outcome.status === "succeeded" || outcome.status === "already-finished") ? 0 : 1;
 }
 
 /**
- * Entry point. --fixture runs one shift against the in-memory world and prints the summary; it needs no
- * credentials. A live run needs the Sonar, GitHub and repo settings, and is not wired in this build.
+ * Entry point. --fixture runs one shift against the in-memory world and needs no credentials. --scout prints
+ * tonight's picks read-only. A live run needs the Sonar, GitHub and repo settings (see .env.example).
  */
 async function main(): Promise<number> {
   const args = parseArgs(process.argv.slice(2));
   const config = loadConfig(process.env);
+  if (args.scout) {
+    return runScout(args, config);
+  }
   const runDir = join("runs", new Date().toISOString().slice(0, 10));
   const logger = new RunLogger(runDir);
   await logger.init();
@@ -45,10 +131,7 @@ async function main(): Promise<number> {
     }
   });
   if (!args.fixture) {
-    const missing = missingLiveSettings(config);
-    const detail = missing.length > 0 ? `Missing settings: ${missing.join(", ")}.` : "Live wiring is not in this build.";
-    console.error(`${detail} Use --fixture for the offline run.`);
-    return 2;
+    return runLive({ args, config, runDir, logger, store });
   }
   const world = createFixtureWorld({
     issues: fixtureIssues(args.issues),

@@ -13,8 +13,10 @@
     "lint": "eslint .",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
-    "shift": "tsx src/cli.ts",
-    "shift:dry-run": "tsx src/cli.ts --dry-run",
+    "shift": "tsx --env-file=.env src/cli.ts",
+    "shift:scout": "tsx --env-file=.env src/cli.ts --scout",
+    "shift:dry-run": "tsx --env-file=.env src/cli.ts --dry-run",
+    "shift:night": "tsx --env-file=.env src/cli.ts",
     "shift:test": "tsx src/cli.ts --fixture",
     "pull-the-plug": "node scripts/pull-the-plug.mjs"
   },
