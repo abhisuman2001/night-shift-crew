@@ -1,0 +1,59 @@
+import { join } from "node:path";
+import { CheckpointStore } from "./checkpoint-store.js";
+import { loadConfig, missingLiveSettings } from "./config.js";
+import { createFixtureWorld, fixturePorts } from "./fixture.js";
+import { RunLogger } from "./logger.js";
+import { runShift } from "./shift.js";
+
+interface Args {
+  readonly fixture: boolean;
+  readonly dryRun: boolean;
+}
+
+function parseArgs(argv: readonly string[]): Args {
+  return { fixture: argv.includes("--fixture"), dryRun: argv.includes("--dry-run") };
+}
+
+/**
+ * Entry point. --fixture runs one shift against the in-memory world and prints the summary; it needs no
+ * credentials. A live run needs the Sonar, GitHub and repo settings, and is not wired in this build.
+ */
+async function main(): Promise<number> {
+  const args = parseArgs(process.argv.slice(2));
+  const config = loadConfig(process.env);
+  const runDir = join("runs", new Date().toISOString().slice(0, 10));
+  const logger = new RunLogger(runDir);
+  await logger.init();
+  await logger.event("process.started", { mode: args.fixture ? "fixture" : "live", dryRun: args.dryRun });
+  const store = new CheckpointStore(join(runDir, "checkpoints"));
+  if (!args.fixture) {
+    const missing = missingLiveSettings(config);
+    const detail = missing.length > 0 ? `Missing settings: ${missing.join(", ")}.` : "Live wiring is not in this build.";
+    console.error(`${detail} Use --fixture for the offline run.`);
+    return 2;
+  }
+  const world = createFixtureWorld();
+  const summary = await runShift({
+    issues: world.issues,
+    rules: world.rules,
+    cap: config.maxFixesPerNight,
+    attempted: new Set(),
+    deadlineMs: Date.now() + config.shiftHours * 3_600_000,
+    now: () => Date.now(),
+    store,
+    makePorts: fixturePorts(world, { dryRun: args.dryRun, log: logger }),
+    log: logger,
+  });
+  console.log(JSON.stringify(summary, null, 2));
+  return summary.outcomes.every((outcome) => outcome.status === "succeeded") ? 0 : 1;
+}
+
+main().then(
+  (code) => {
+    process.exitCode = code;
+  },
+  (error: unknown) => {
+    console.error(error);
+    process.exitCode = 1;
+  },
+);
