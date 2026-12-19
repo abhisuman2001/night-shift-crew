@@ -1,0 +1,37 @@
+{
+  "name": "night-shift-crew",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Overnight crew that triages SonarQube issues, fixes them with Tirion, and opens draft PRs.",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "eslint .",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
+    "shift": "tsx src/cli.ts",
+    "shift:dry-run": "tsx src/cli.ts --dry-run",
+    "shift:test": "tsx src/cli.ts --fixture",
+    "pull-the-plug": "node scripts/pull-the-plug.mjs"
+  },
+  "dependencies": {
+    "@future-agi/omega-code-worker-adapter": "1.5.0",
+    "@future-agi/omega-core": "1.5.0",
+    "@future-agi/omega-memory": "1.5.0",
+    "@future-agi/omega-sdk": "1.5.0"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^26.6.12",
+    "@vitest/coverage-v8": "^5.1.2",
+    "eslint": "^10.17.0",
+    "tsx": "^4.23.16",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.76.0",
+    "vitest": "^5.1.2"
+  }
+}

@@ -1,0 +1,12 @@
+node_modules/
+dist/
+coverage/
+.env
+.env.*
+!.env.example
+work/
+runs/*/checkpoints/
+runs/*/tirion/
+runs/*/*.tmp
+*.log
+.DS_Store

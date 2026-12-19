@@ -1,0 +1,17 @@
+{
+  "$comment": "Deterministic guards. The model never overrides these. Rule keys are unverified until a live Sonar read; the allowlist starts empty and is filled from the Sonar rule list.",
+  "allowedRules": [],
+  "allowedIssueTypes": ["CODE_SMELL", "BUG"],
+  "allowedSeverities": ["MINOR", "MAJOR", "CRITICAL", "BLOCKER"],
+  "deniedPathPatterns": [
+    "(^|/)\\.env(\\..*)?$",
+    "(^|/)database\\.sqlite$",
+    "(^|/)migrations/",
+    "(^|/)auth/",
+    "(^|/)package(-lock)?\\.json$",
+    "(^|/)yarn\\.lock$",
+    "(^|/)pnpm-lock\\.yaml$"
+  ],
+  "maxFilesPerDiff": 1,
+  "maxDiffLines": 200
+}
