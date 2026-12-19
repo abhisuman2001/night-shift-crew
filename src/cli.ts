@@ -11,6 +11,8 @@ interface Args {
   readonly dryRun: boolean;
   /** Fixture issues to run (--issues N, default 1). */
   readonly issues: number;
+  /** Keeps the fixture's git and GitHub state in runs/<date>/fixture-world.json, so a restart finds it. */
+  readonly persistFixture: boolean;
 }
 
 function parseArgs(argv: readonly string[]): Args {
@@ -19,7 +21,7 @@ function parseArgs(argv: readonly string[]): Args {
   if (!Number.isInteger(issues) || issues < 1) {
     throw new Error("--issues needs a positive integer");
   }
-  return { fixture: argv.includes("--fixture"), dryRun: argv.includes("--dry-run"), issues };
+  return { fixture: argv.includes("--fixture"), dryRun: argv.includes("--dry-run"), issues, persistFixture: argv.includes("--persist-fixture") };
 }
 
 /**
@@ -52,7 +54,10 @@ async function main(): Promise<number> {
     console.error(`${detail} Use --fixture for the offline run.`);
     return 2;
   }
-  const world = createFixtureWorld({ issues: fixtureIssues(args.issues) });
+  const world = createFixtureWorld({
+    issues: fixtureIssues(args.issues),
+    statePath: args.persistFixture ? join(runDir, "fixture-world.json") : undefined,
+  });
   const summary = await runShift({
     issues: world.issues,
     rules: world.rules,
@@ -65,7 +70,7 @@ async function main(): Promise<number> {
     log: logger,
   });
   console.log(JSON.stringify(summary, null, 2));
-  return summary.outcomes.every((outcome) => outcome.status === "succeeded") ? 0 : 1;
+  return summary.outcomes.every((outcome) => outcome.status === "succeeded" || outcome.status === "already-finished") ? 0 : 1;
 }
 
 main().then(

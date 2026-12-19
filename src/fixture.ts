@@ -1,3 +1,4 @@
+import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import type { SubagentRunResult, SubagentSessionRecord } from "@future-agi/omega-core";
 import type { GitClient } from "./clients/git.js";
 import type { GitHubClient, PullRequest } from "./clients/github.js";
@@ -33,6 +34,51 @@ export function fixtureIssues(count: number): SonarIssue[] {
   return Array.from({ length: count }, (_, index) => ({ ...FIXTURE_ISSUE, key: `FIX-${String(index + 1)}` }));
 }
 
+/** The part of the fixture a restarted process must find again. */
+interface SavedFixture {
+  readonly branches: string[];
+  readonly remoteShas: Record<string, string>;
+  readonly commits: string[];
+  readonly pushes: string[];
+  readonly prs: PullRequest[];
+  readonly prHeads: Record<string, string>;
+  readonly calls: string[];
+  readonly tirionRuns: number;
+  readonly current: string;
+}
+
+function toSaved(state: FixtureState): SavedFixture {
+  return {
+    branches: [...state.branches],
+    remoteShas: Object.fromEntries(state.remoteShas),
+    commits: state.commits,
+    pushes: state.pushes,
+    prs: state.prs,
+    prHeads: Object.fromEntries([...state.prHeads].map(([number, head]) => [String(number), head])),
+    calls: state.calls,
+    tirionRuns: state.tirionRuns,
+    current: state.current,
+  };
+}
+
+function applySaved(state: FixtureState, saved: SavedFixture): void {
+  for (const branch of saved.branches) {
+    state.branches.add(branch);
+  }
+  for (const [branch, sha] of Object.entries(saved.remoteShas)) {
+    state.remoteShas.set(branch, sha);
+  }
+  state.commits.push(...saved.commits);
+  state.pushes.push(...saved.pushes);
+  state.prs.push(...saved.prs);
+  for (const [number, head] of Object.entries(saved.prHeads)) {
+    state.prHeads.set(Number(number), head);
+  }
+  state.calls.push(...saved.calls);
+  state.tirionRuns = saved.tirionRuns;
+  state.current = saved.current;
+}
+
 /** What the fixture recorded, for assertions and the run summary. */
 export interface FixtureState {
   readonly branches: Set<string>;
@@ -43,6 +89,8 @@ export interface FixtureState {
   readonly prHeads: Map<number, string>;
   readonly calls: string[];
   tirionRuns: number;
+  /** The branch the fixture repo is on. */
+  current: string;
 }
 
 export interface FixtureWorld {
@@ -59,7 +107,7 @@ export interface FixtureWorld {
  * In-memory stand-in for the repo, the PR host, Sonar and Tirion. It touches no network and no disk, so the
  * shift runs end to end offline. Tirion succeeds and changes nothing; the diff gate still sees a one-file change.
  */
-export function createFixtureWorld(options: { readonly gateStatus?: string; readonly issues?: readonly SonarIssue[] } = {}): FixtureWorld {
+export function createFixtureWorld(options: { readonly gateStatus?: string; readonly issues?: readonly SonarIssue[]; readonly statePath?: string | undefined } = {}): FixtureWorld {
   const state: FixtureState = {
     branches: new Set(),
     remoteShas: new Map(),
@@ -69,20 +117,34 @@ export function createFixtureWorld(options: { readonly gateStatus?: string; read
     prHeads: new Map(),
     calls: [],
     tirionRuns: 0,
+    current: "",
   };
-  let current = "";
+  if (options.statePath !== undefined && existsSync(options.statePath)) {
+    applySaved(state, JSON.parse(readFileSync(options.statePath, "utf8")) as SavedFixture);
+  }
+  /** Writes the state to statePath (temp file, then rename) after each mutation, so a restart sees it. */
+  const save = (): void => {
+    if (options.statePath === undefined) {
+      return;
+    }
+    const temp = `${options.statePath}.tmp`;
+    writeFileSync(temp, JSON.stringify(toSaved(state)), "utf8");
+    renameSync(temp, options.statePath);
+  };
   const sha = (): string => `sha-${String(state.commits.length)}`;
   const git = {
     localBranchExists: (branch: string) => Promise.resolve(state.branches.has(branch)),
     remoteBranchSha: (_remote: string, branch: string) => Promise.resolve(state.remoteShas.get(branch)),
     createBranch: (branch: string) => {
       state.branches.add(branch);
-      current = branch;
+      state.current = branch;
       state.calls.push(`create ${branch}`);
+      save();
       return Promise.resolve();
     },
     checkout: (branch: string) => {
-      current = branch;
+      state.current = branch;
+      save();
       return Promise.resolve();
     },
     headSha: () => Promise.resolve(sha()),
@@ -90,14 +152,16 @@ export function createFixtureWorld(options: { readonly gateStatus?: string; read
       state.remoteShas.set(branch, sha());
       state.pushes.push(branch);
       state.calls.push(`push ${branch}`);
+      save();
       return Promise.resolve();
     },
-    numstat: () => Promise.resolve(state.commits.length > 0 ? `1\t1\t${FIXTURE_ISSUE.file}\n` : ""),
+    numstat: () => Promise.resolve(state.commits.some((commit) => commit.startsWith(`${state.current}:`)) ? `1\t1\t${FIXTURE_ISSUE.file}\n` : ""),
     worktreeNumstat: () => Promise.resolve(`1\t1\t${FIXTURE_ISSUE.file}\n`),
     untrackedFiles: () => Promise.resolve([]),
     commitPath: (path: string, message: string) => {
-      state.commits.push(`${current}:${path}:${message}`);
+      state.commits.push(`${state.current}:${path}:${message}`);
       state.calls.push(`commit ${path}`);
+      save();
       return Promise.resolve(sha());
     },
   } as unknown as GitClient;
@@ -113,6 +177,7 @@ export function createFixtureWorld(options: { readonly gateStatus?: string; read
       state.prs.push(pr);
       state.prHeads.set(number, request.head);
       state.calls.push(`create draft=${String(request.draft)}`);
+      save();
       return Promise.resolve(pr);
     },
     prState: (number: number) => Promise.resolve(state.prs.find((pr) => pr.number === number) ?? { number, state: "OPEN" as const, url: "" }),
@@ -122,6 +187,7 @@ export function createFixtureWorld(options: { readonly gateStatus?: string; read
         updatePr({ ...pr, state: "MERGED" });
       }
       state.calls.push("merge");
+      save();
       return Promise.resolve();
     },
     closePr: (number: number) => {
@@ -130,10 +196,12 @@ export function createFixtureWorld(options: { readonly gateStatus?: string; read
         updatePr({ ...pr, state: "CLOSED" });
       }
       state.calls.push("close");
+      save();
       return Promise.resolve();
     },
     addLabel: (_number: number, label: string) => {
       state.calls.push(`label ${label}`);
+      save();
       return Promise.resolve();
     },
   } as unknown as GitHubClient;
@@ -142,6 +210,7 @@ export function createFixtureWorld(options: { readonly gateStatus?: string; read
     start: () => {
       state.tirionRuns += 1;
       state.calls.push("tirion");
+      save();
       return Promise.resolve({ id: `run-${String(state.tirionRuns)}` } as unknown as SubagentSessionRecord);
     },
     wait: (id: string) =>
