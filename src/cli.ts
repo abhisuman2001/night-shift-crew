@@ -1,13 +1,15 @@
 import { join } from "node:path";
 import { CheckpointStore } from "./checkpoint-store.js";
-import { type CrewConfig, loadConfig, missingLiveSettings } from "./config.js";
+import { type CrewConfig, loadConfig, missingLiveSettings, missingSonarSettings } from "./config.js";
 import { createFixtureWorld, fixtureIssues, fixturePorts } from "./fixture.js";
 import { parseCrashPoint } from "./crash-point.js";
-import { createLiveWorld } from "./live.js";
+import { createLiveWorld, createSonarReader } from "./live.js";
 import { attemptedKeys, LEDGER_PATH, readLedger, recordAttempt } from "./ledger.js";
 import { RunLogger } from "./logger.js";
+import { loadSafeRules } from "./rules.js";
 import { buildScoutReport, formatScoutReport } from "./scout-report.js";
-import { runShift, type ShiftLog, type ShiftSummary } from "./shift.js";
+import { readFileSync } from "node:fs";
+import { runShift, type ShiftSummary } from "./shift.js";
 
 interface Args {
   readonly fixture: boolean;
@@ -45,20 +47,19 @@ function parseArgs(argv: readonly string[]): Args {
   };
 }
 
-const silentLog: ShiftLog = { event: () => Promise.resolve() };
-
 /** Runs one scout pass against live Sonar and prints it. Opens no clone and touches no git or gh. */
 async function runScout(args: Args, config: CrewConfig): Promise<number> {
-  const missing = missingLiveSettings(config);
+  const missing = missingSonarSettings(config);
   if (missing.length > 0) {
     console.error(`Missing settings: ${missing.join(", ")}.`);
     return 2;
   }
-  const world = createLiveWorld({ config, runDir: join("runs", "scout"), dryRun: true, log: silentLog });
-  const issues = await world.sonar.searchOpenIssues(world.projectKey);
+  const reader = createSonarReader(config);
+  const rules = loadSafeRules(readFileSync(join("config", "safe-rules.json"), "utf8"));
+  const issues = await reader.sonar.searchOpenIssues(reader.projectKey);
   const cap = Math.min(config.maxFixesPerNight, args.max ?? config.maxFixesPerNight);
   const attempted = attemptedKeys(await readLedger(LEDGER_PATH));
-  console.log(formatScoutReport(buildScoutReport(issues, world.rules, cap, attempted)));
+  console.log(formatScoutReport(buildScoutReport(issues, rules, cap, attempted)));
   return 0;
 }
 

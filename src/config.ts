@@ -50,6 +50,18 @@ export function loadConfig(env: Env): CrewConfig {
   };
 }
 
+/** Names the Sonar settings that are missing. The read-only scout needs only these, not GitHub or the target repo. */
+export function missingSonarSettings(config: CrewConfig): string[] {
+  const missing: string[] = [];
+  if (config.sonarToken === undefined) {
+    missing.push("SONAR_TOKEN");
+  }
+  if (config.sonarProjectKey === undefined) {
+    missing.push("SONAR_PROJECT_KEY");
+  }
+  return missing;
+}
+
 /** Names the live-run secrets that are missing. An empty list means the live run can start. */
 export function missingLiveSettings(config: CrewConfig): string[] {
   const missing: string[] = [];

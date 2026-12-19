@@ -83,6 +83,17 @@ async function ensureClone(repo: string, clone: string): Promise<void> {
   }
 }
 
+/** The Sonar reader alone, for the read-only scout: it needs no repo, git or gh. */
+export function createSonarReader(config: CrewConfig): { readonly projectKey: string; readonly sonar: SonarClient } {
+  if (config.sonarToken === undefined || config.sonarProjectKey === undefined) {
+    throw new Error("the scout needs SONAR_TOKEN and SONAR_PROJECT_KEY");
+  }
+  return {
+    projectKey: config.sonarProjectKey,
+    sonar: new SonarClient({ baseUrl: config.sonarUrl, token: config.sonarToken, http: httpFetch }),
+  };
+}
+
 /**
  * Binds the real clients: Sonar over HTTPS, git and gh in work/target, and Tirion as a supervised command.
  * Nothing here runs until prepare() or a port is called; constructing it touches no network.
