@@ -9,4 +9,6 @@ runs/*/checkpoints/
 runs/*/tirion/
 runs/*/*.tmp
 *.log
+!runs/**/run.log
+!runs/**/run.jsonl
 .DS_Store
