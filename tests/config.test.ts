@@ -26,11 +26,11 @@ describe("config", () => {
   });
 
   it("lists the live settings that are missing", () => {
-    expect(missingLiveSettings(loadConfig({}))).toEqual(["SONAR_TOKEN", "SONAR_PROJECT_KEY", "GITHUB_TOKEN", "TARGET_REPO"]);
+    expect(missingLiveSettings(loadConfig({}))).toEqual(["SONAR_TOKEN", "SONAR_PROJECT_KEY", "TARGET_REPO"]);
+    // GITHUB_TOKEN is not required: gh uses the user's own login.
     const full = loadConfig({
       SONAR_TOKEN: "t",
       SONAR_PROJECT_KEY: "k",
-      GITHUB_TOKEN: "g",
       TARGET_REPO: "o/r",
     });
     expect(missingLiveSettings(full)).toEqual([]);

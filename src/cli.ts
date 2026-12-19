@@ -1,4 +1,4 @@
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { CheckpointStore } from "./checkpoint-store.js";
 import { type CrewConfig, loadConfig, missingLiveSettings, missingSonarSettings } from "./config.js";
 import { createFixtureWorld, fixtureIssues, fixturePorts } from "./fixture.js";
@@ -9,6 +9,7 @@ import { RunLogger } from "./logger.js";
 import { loadSafeRules } from "./rules.js";
 import { buildScoutReport, formatScoutReport } from "./scout-report.js";
 import { readFileSync } from "node:fs";
+import { writeReport } from "./reporter.js";
 import { runShift, type ShiftSummary } from "./shift.js";
 
 interface Args {
@@ -83,11 +84,16 @@ async function runLive(input: LiveInput): Promise<number> {
   await world.prepare();
   const issues = await world.sonar.searchOpenIssues(world.projectKey);
   const cap = Math.min(config.maxFixesPerNight, args.max ?? config.maxFixesPerNight);
+  await logger.event("sonar.open", { phase: "before", count: issues.length });
+  const attempted = attemptedKeys(await readLedger(LEDGER_PATH));
+  for (const line of buildScoutReport(issues, world.rules, cap, attempted).needsYou) {
+    await logger.event("needs_you", { text: line });
+  }
   const summary: ShiftSummary = await runShift({
     issues,
     rules: world.rules,
     cap,
-    attempted: attemptedKeys(await readLedger(LEDGER_PATH)),
+    attempted,
     deadlineMs: Date.now() + config.shiftHours * 3_600_000,
     now: () => Date.now(),
     store,
@@ -104,6 +110,9 @@ async function runLive(input: LiveInput): Promise<number> {
       });
     }
   }
+  const after = await world.sonar.searchOpenIssues(world.projectKey);
+  await logger.event("sonar.open", { phase: "after", count: after.length });
+  await writeReport(runDir, basename(runDir));
   console.log(JSON.stringify(summary, null, 2));
   return summary.outcomes.every((outcome) => outcome.status === "succeeded" || outcome.status === "already-finished") ? 0 : 1;
 }

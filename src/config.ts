@@ -71,9 +71,6 @@ export function missingLiveSettings(config: CrewConfig): string[] {
   if (config.sonarProjectKey === undefined) {
     missing.push("SONAR_PROJECT_KEY");
   }
-  if (config.githubToken === undefined) {
-    missing.push("GITHUB_TOKEN");
-  }
   if (config.targetRepo === undefined) {
     missing.push("TARGET_REPO");
   }

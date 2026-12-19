@@ -18,6 +18,7 @@
     "shift:dry-run": "tsx --env-file=.env src/cli.ts --dry-run",
     "shift:night": "tsx --env-file=.env src/cli.ts",
     "shift:test": "tsx src/cli.ts --fixture",
+    "report": "tsx src/report-cli.ts",
     "pull-the-plug": "node scripts/pull-the-plug.mjs"
   },
   "dependencies": {
