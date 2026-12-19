@@ -1,6 +1,6 @@
 {
-  "$comment": "Deterministic guards. The model never overrides these. Rule keys are unverified until a live Sonar read; the allowlist starts empty and is filled from the Sonar rule list.",
-  "allowedRules": [],
+  "$comment": "Deterministic guards. The model never overrides these. Allowlist from the Civic_Track Sonar read of 2026-12-19. Security issues, node_modules/, dist/ and auth/ are never auto-fixed.",
+  "allowedRules": ["typescript:S7773", "javascript:S7773", "typescript:S3923", "typescript:S6853", "typescript:S9383", "javascript:S9383"],
   "allowedIssueTypes": ["CODE_SMELL", "BUG"],
   "allowedSeverities": ["MINOR", "MAJOR", "CRITICAL", "BLOCKER"],
   "deniedPathPatterns": [
@@ -8,9 +8,17 @@
     "(^|/)database\\.sqlite$",
     "(^|/)migrations/",
     "(^|/)auth/",
+    "(^|/)node_modules/",
+    "(^|/)dist/",
     "(^|/)package(-lock)?\\.json$",
     "(^|/)yarn\\.lock$",
     "(^|/)pnpm-lock\\.yaml$"
+  ],
+  "deniedRulePatterns": [
+    "^jssecurity:",
+    "(^|:)S2077$",
+    "(^|:)S8786$",
+    "^text:S8564$"
   ],
   "maxFilesPerDiff": 1,
   "maxDiffLines": 200

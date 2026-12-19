@@ -72,6 +72,12 @@ function skipReason(issue: SonarIssue, rules: SafeRules, attempted: ReadonlySet<
   if (attempted.has(issue.key)) {
     return "already attempted";
   }
+  if (isSecurityIssue(issue)) {
+    return "security issue, never auto-fixed";
+  }
+  if (rules.deniedRulePatterns.some((pattern) => pattern.test(issue.rule))) {
+    return `rule ${issue.rule} never auto-fixed`;
+  }
   if (!rules.allowedRules.includes(issue.rule)) {
     return `rule ${issue.rule} not allowlisted`;
   }
@@ -82,4 +88,14 @@ function skipReason(issue: SonarIssue, rules: SafeRules, attempted: ReadonlySet<
     return `severity ${issue.severity} not allowed`;
   }
   return deniedPathReason(issue.file, rules);
+}
+
+/** Sonar security issues: vulnerabilities, security hotspots and the jssecurity rules. The crew never attempts them. */
+export function isSecurityIssue(issue: SonarIssue): boolean {
+  return issue.type === "VULNERABILITY" || issue.type === "SECURITY_HOTSPOT" || issue.rule.startsWith("jssecurity:");
+}
+
+/** BLOCKER and CRITICAL security issues, listed under "Needs you" every morning. Reported only, never attempted. */
+export function needsYouSecurity(issues: readonly SonarIssue[]): SonarIssue[] {
+  return issues.filter((issue) => isSecurityIssue(issue) && (issue.severity === "BLOCKER" || issue.severity === "CRITICAL"));
 }

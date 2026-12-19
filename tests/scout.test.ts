@@ -1,12 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { loadSafeRules } from "../src/rules.js";
-import { deniedPathReason, scoutCandidates, type SonarIssue } from "../src/scout.js";
+import { deniedPathReason, needsYouSecurity, scoutCandidates, type SonarIssue } from "../src/scout.js";
 
 const rules = loadSafeRules(JSON.stringify({
   allowedRules: ["typescript:S1192", "typescript:S3776"],
   allowedIssueTypes: ["CODE_SMELL"],
   allowedSeverities: ["MINOR", "MAJOR", "CRITICAL"],
-  deniedPathPatterns: ["(^|/)auth/", "(^|\\\\)\\.env(\\..*)?$"],
+  deniedPathPatterns: ["(^|/)auth/", "(^|\\\\)\\.env(\\..*)?$", "(^|/)node_modules/", "(^|/)dist/"],
+  deniedRulePatterns: ["^jssecurity:", "(^|:)S2077$"],
   maxFilesPerDiff: 1,
   maxDiffLines: 200,
 }));
@@ -31,6 +32,18 @@ describe("deniedPathReason", () => {
 
   it("returns undefined for an allowed path", () => {
     expect(deniedPathReason("src/app.ts", rules)).toBeUndefined();
+  });
+});
+
+describe("needsYouSecurity", () => {
+  it("lists only BLOCKER and CRITICAL security issues", () => {
+    const listed = needsYouSecurity([
+      issue({ key: "b", rule: "jssecurity:S3649", type: "VULNERABILITY", severity: "BLOCKER" }),
+      issue({ key: "c", rule: "jssecurity:S2083", type: "SECURITY_HOTSPOT", severity: "CRITICAL" }),
+      issue({ key: "m", rule: "jssecurity:S5852", type: "VULNERABILITY", severity: "MAJOR" }),
+      issue({ key: "n", rule: "typescript:S1192", type: "CODE_SMELL", severity: "BLOCKER" }),
+    ]);
+    expect(listed.map((s) => s.key)).toEqual(["b", "c"]);
   });
 });
 
@@ -79,6 +92,29 @@ describe("scoutCandidates", () => {
     const result = scoutCandidates([issue({ key: "a" })], rules, 5, new Set(["a"]));
     expect(result.selected).toEqual([]);
     expect(result.skipped).toEqual([{ key: "a", reason: "already attempted" }]);
+  });
+
+  it("never attempts security issues, denied rules or node_modules and dist paths", () => {
+    const result = scoutCandidates(
+      [
+        issue({ key: "s1", rule: "jssecurity:S3649", type: "VULNERABILITY", severity: "BLOCKER" }),
+        issue({ key: "s2", rule: "typescript:S1192", type: "SECURITY_HOTSPOT" }),
+        issue({ key: "r", rule: "typescript:S2077" }),
+        issue({ key: "n", file: "node_modules/x/index.ts" }),
+        issue({ key: "d", file: "dist/app.js" }),
+      ],
+      rules,
+      5,
+      new Set(),
+    );
+    expect(result.selected).toEqual([]);
+    expect(result.skipped.map((s) => s.reason)).toEqual([
+      "security issue, never auto-fixed",
+      "security issue, never auto-fixed",
+      "rule typescript:S2077 never auto-fixed",
+      expect.stringContaining("denied path node_modules/x/index.ts"),
+      expect.stringContaining("denied path dist/app.js"),
+    ]);
   });
 
   it("selects nothing when the cap is zero", () => {

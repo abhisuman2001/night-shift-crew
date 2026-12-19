@@ -4,6 +4,8 @@ export interface SafeRules {
   readonly allowedIssueTypes: readonly string[];
   readonly allowedSeverities: readonly string[];
   readonly deniedPathPatterns: readonly RegExp[];
+  /** Rules the crew never attempts, whatever the allowlist says. Optional in the document; defaults to none. */
+  readonly deniedRulePatterns: readonly RegExp[];
   readonly maxFilesPerDiff: number;
   readonly maxDiffLines: number;
 }
@@ -41,6 +43,7 @@ export function parseSafeRules(raw: unknown): SafeRules {
     allowedIssueTypes: stringArray(doc["allowedIssueTypes"], "allowedIssueTypes"),
     allowedSeverities: stringArray(doc["allowedSeverities"], "allowedSeverities"),
     deniedPathPatterns: stringArray(doc["deniedPathPatterns"], "deniedPathPatterns").map(compilePattern),
+    deniedRulePatterns: doc["deniedRulePatterns"] === undefined ? [] : stringArray(doc["deniedRulePatterns"], "deniedRulePatterns").map(compilePattern),
     maxFilesPerDiff: positiveInt(doc["maxFilesPerDiff"], "maxFilesPerDiff"),
     maxDiffLines: positiveInt(doc["maxDiffLines"], "maxDiffLines"),
   };
