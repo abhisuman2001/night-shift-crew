@@ -11,6 +11,7 @@ import type { SonarIssue } from "./scout.js";
 import type { ShiftLog } from "./shift.js";
 import type { SupervisedRunner } from "./tirion.js";
 import type { IssuePorts } from "./workflow/issue-workflow.js";
+import { applyTirionPermissions, tirionHome } from "./tirion-permissions.js";
 import { branchNameFor, createIssuePorts } from "./workflow/ports.js";
 
 /** The crew's own clone of the target. Never the user's checkout. */
@@ -123,6 +124,7 @@ export function createLiveWorld(options: LiveWorldOptions): LiveWorld {
     sonar,
     prepare: async () => {
       await ensureClone(repo, clone);
+      await applyTirionPermissions(clone, tirionHome());
       mkdirSync(runTirionDir, { recursive: true });
       await supervisor.sweepStaleSessions("restarted by the crew");
     },

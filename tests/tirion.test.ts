@@ -51,6 +51,7 @@ describe("tirionArgs", () => {
     const args = tirionArgs(base);
     expect(args.slice(0, 2)).toEqual(["--prompt", base.task]);
     expect(args).toContain("fail-on-ask");
+    expect(args[args.indexOf("--access") + 1]).toBe("workspace");
     expect(args).not.toContain("--allow-network");
     expect(args[args.indexOf("--timeout") + 1]).toBe("600");
     expect(args[args.indexOf("--cd") + 1]).toBe("work/target");

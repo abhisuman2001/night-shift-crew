@@ -35,6 +35,8 @@ export function tirionArgs(options: Omit<TirionRunOptions, "runner" | "sleep" | 
     options.task,
     "--cd",
     options.cwd,
+    "--access",
+    "workspace",
     "--prompt-permission-mode",
     "fail-on-ask",
     "--timeout",
