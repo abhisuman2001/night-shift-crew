@@ -1,0 +1,179 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { SubagentRunResult, SubagentSessionRecord } from "@future-agi/omega-core";
+import type { GitClient } from "../src/clients/git.js";
+import type { GitHubClient, PullRequest } from "../src/clients/github.js";
+import { CheckpointStore } from "../src/checkpoint-store.js";
+import { loadSafeRules, type SafeRules } from "../src/rules.js";
+import type { SonarIssue } from "../src/scout.js";
+import type { SupervisedRunner } from "../src/tirion.js";
+import { createIssuePorts, type PortDeps, type SonarGate } from "../src/workflow/ports.js";
+import { runIssueWorkflow } from "../src/workflow/issue-workflow.js";
+
+const rules: SafeRules = loadSafeRules(JSON.stringify({
+  allowedRules: ["typescript:S1192"],
+  allowedIssueTypes: ["CODE_SMELL"],
+  allowedSeverities: ["MAJOR"],
+  deniedPathPatterns: ["(^|/)auth/"],
+  maxFilesPerDiff: 1,
+  maxDiffLines: 200,
+}));
+
+const issue: SonarIssue = {
+  key: "AX1", rule: "typescript:S1192", severity: "MAJOR", type: "CODE_SMELL", file: "src/app.ts", line: 3, message: "Define a constant",
+};
+
+interface Fakes {
+  readonly git: { numstat: string; worktree: string; untracked: string[]; local: boolean; calls: string[] };
+  readonly gh: { calls: string[]; prs: PullRequest[] };
+  readonly sonarStatuses: string[];
+  tirionStarts: number;
+}
+
+function buildDeps(fakes: Fakes, overrides: Partial<PortDeps> = {}): PortDeps {
+  const git = {
+    localBranchExists: () => Promise.resolve(fakes.git.local),
+    remoteBranchSha: () => Promise.resolve(undefined),
+    createBranch: (b: string) => {
+      fakes.git.calls.push(`create ${b}`);
+      return Promise.resolve();
+    },
+    checkout: () => Promise.resolve(),
+    headSha: () => Promise.resolve("abc"),
+    push: (_remote: string, b: string) => {
+      fakes.git.calls.push(`push ${b}`);
+      return Promise.resolve();
+    },
+    numstat: () => Promise.resolve(fakes.git.numstat),
+    worktreeNumstat: () => Promise.resolve(fakes.git.worktree),
+    untrackedFiles: () => Promise.resolve(fakes.git.untracked),
+    commitPath: (path: string) => {
+      fakes.git.calls.push(`commit ${path}`);
+      return Promise.resolve("newsha");
+    },
+  } as unknown as GitClient;
+  const gh = {
+    prsForHead: () => Promise.resolve(fakes.gh.prs),
+    createPr: (o: { draft: boolean }) => {
+      fakes.gh.calls.push(`create draft=${String(o.draft)}`);
+      return Promise.resolve({ number: 7, state: "OPEN" as const, url: "https://x/7" });
+    },
+    prState: () => Promise.resolve({ number: 7, state: "OPEN" as const, url: "https://x/7" }),
+    squashMerge: () => {
+      fakes.gh.calls.push("merge");
+      return Promise.resolve();
+    },
+    closePr: () => {
+      fakes.gh.calls.push("close");
+      return Promise.resolve();
+    },
+    addLabel: (_n: number, label: string) => {
+      fakes.gh.calls.push(`label ${label}`);
+      return Promise.resolve();
+    },
+  } as unknown as GitHubClient;
+  const sonar: SonarGate = {
+    projectStatus: () => Promise.resolve(fakes.sonarStatuses.shift() ?? "NONE"),
+  };
+  const tirion: SupervisedRunner = {
+    start: () => {
+      fakes.tirionStarts += 1;
+      const record = { id: "s", status: "succeeded", result: { status: "succeeded", exitCode: 0 } as unknown as SubagentRunResult } as unknown as SubagentSessionRecord;
+      return Promise.resolve(record);
+    },
+    wait: () => Promise.resolve({ id: "s", status: "succeeded", result: { status: "succeeded", exitCode: 0 } as unknown as SubagentRunResult } as unknown as SubagentSessionRecord),
+  };
+  return {
+    issue,
+    git,
+    gh,
+    sonar,
+    tirion,
+    tirionRun: { cwd: "work/target", timeoutSeconds: 600, resultFile: "runs/t.json", maxModelRequests: 20 },
+    rules,
+    remote: "origin",
+    base: "main",
+    projectKey: "proj",
+    checkCommands: [["npx", "tsc", "--noEmit"]],
+    runCheck: () => Promise.resolve(),
+    dryRun: false,
+    gatePolls: 3,
+    gateIntervalMs: 0,
+    sleep: () => Promise.resolve(),
+    log: { event: () => Promise.resolve() },
+    ...overrides,
+  };
+}
+
+function freshFakes(overrides: Partial<Fakes["git"]> = {}, prs: PullRequest[] = [], statuses: string[] = ["OK"]): Fakes {
+  return {
+    git: { numstat: "", worktree: "1\t1\tsrc/app.ts\n", untracked: [], local: false, calls: [], ...overrides },
+    gh: { calls: [], prs },
+    sonarStatuses: [...statuses],
+    tirionStarts: 0,
+  };
+}
+
+describe("createIssuePorts through the workflow", () => {
+  let dir: string;
+  let store: CheckpointStore;
+
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), "ports-"));
+    store = new CheckpointStore(join(dir, "ckpt"));
+  });
+
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it("runs a passing issue to a merged PR with the gate OK", async () => {
+    const fakes = freshFakes();
+    const result = await runIssueWorkflow({ issueKey: "AX1", ports: createIssuePorts(buildDeps(fakes)), store });
+    expect(result).toMatchObject({ status: "succeeded", terminal: "merged" });
+    expect(fakes.tirionStarts).toBe(1);
+    expect(fakes.git.calls).toEqual(["create nightshift/AX1", "commit src/app.ts", "push nightshift/AX1"]);
+    expect(fakes.gh.calls).toEqual(["create draft=false", "merge"]);
+  });
+
+  it("opens only a draft and never merges in a dry run", async () => {
+    const fakes = freshFakes();
+    const result = await runIssueWorkflow({ issueKey: "AX1", ports: createIssuePorts(buildDeps(fakes, { dryRun: true })), store });
+    expect(result).toMatchObject({ status: "succeeded", terminal: "draft-only" });
+    expect(fakes.gh.calls).toEqual(["create draft=true"]);
+  });
+
+  it("fails the issue when the diff gate rejects a second file, and never commits", async () => {
+    const fakes = freshFakes({ worktree: "1\t0\tsrc/app.ts\n2\t0\tsrc/other.ts\n" });
+    const result = await runIssueWorkflow({ issueKey: "AX1", ports: createIssuePorts(buildDeps(fakes)), store });
+    expect(result.status).toBe("failed");
+    expect(result.error).toContain("diff gate rejected the change");
+    expect(fakes.git.calls.some((c) => c.startsWith("commit"))).toBe(false);
+  });
+
+  it("skips Tirion when the branch already holds the commit", async () => {
+    const fakes = freshFakes({ numstat: "1\t1\tsrc/app.ts\n" });
+    const result = await runIssueWorkflow({ issueKey: "AX1", ports: createIssuePorts(buildDeps(fakes)), store });
+    expect(result.status).toBe("succeeded");
+    expect(fakes.tirionStarts).toBe(0);
+  });
+
+  it("closes with needs-human when the gate never settles", async () => {
+    const fakes = freshFakes({}, [], ["NONE", "NONE", "NONE"]);
+    const result = await runIssueWorkflow({ issueKey: "AX1", ports: createIssuePorts(buildDeps(fakes)), store });
+    expect(result).toMatchObject({ status: "succeeded", terminal: "closed" });
+    expect(fakes.gh.calls).toEqual(["create draft=false", "close", "label needs-human"]);
+  });
+
+  it("records each step to the run log, with a failure logged as step.failed", async () => {
+    const events: string[] = [];
+    const fakes = freshFakes({ worktree: "1\t0\tsrc/other.ts\n" });
+    const deps = buildDeps(fakes, { log: { event: (kind, fields) => { events.push(`${kind}:${String(fields["step"])}`); return Promise.resolve(); } } });
+    await runIssueWorkflow({ issueKey: "AX1", ports: createIssuePorts(deps), store });
+    expect(events).toContain("step.started:branch");
+    expect(events).toContain("step.finished:branch");
+    expect(events).toContain("step.failed:fix");
+  });
+});

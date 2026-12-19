@@ -1,0 +1,84 @@
+import { type RunFn, runOrThrow } from "./exec.js";
+
+export interface GitIdentity {
+  readonly name: string;
+  readonly email: string;
+}
+
+/**
+ * Local git operations in the crew's own clone. Never force-pushes, never rewrites history,
+ * and never writes .git/config: identity is passed per command with -c.
+ */
+export class GitClient {
+  constructor(
+    private readonly run: RunFn,
+    private readonly cwd: string,
+    private readonly identity: GitIdentity,
+  ) {}
+
+  private git(args: readonly string[]): Promise<string> {
+    return runOrThrow(this.run, "git", args, this.cwd);
+  }
+
+  async headSha(): Promise<string> {
+    return (await this.git(["rev-parse", "HEAD"])).trim();
+  }
+
+  /** True when the branch exists locally. */
+  async localBranchExists(branch: string): Promise<boolean> {
+    const result = await this.run("git", ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], this.cwd);
+    return result.code === 0;
+  }
+
+  /** The SHA of refs/heads/<branch> on the remote, or undefined when the remote lacks it. */
+  async remoteBranchSha(remote: string, branch: string): Promise<string | undefined> {
+    const out = await this.git(["ls-remote", remote, `refs/heads/${branch}`]);
+    const first = out.split("\n").find((line) => line.trim() !== "");
+    return first === undefined ? undefined : first.split("\t")[0]?.trim();
+  }
+
+  /** Creates the branch from base. The caller must have checked the branch is absent. */
+  async createBranch(branch: string, base: string): Promise<void> {
+    await this.git(["checkout", "-b", branch, base]);
+  }
+
+  async checkout(branch: string): Promise<void> {
+    await this.git(["checkout", branch]);
+  }
+
+  /** `git diff --numstat base...HEAD`, the raw text for the diff gate. */
+  async numstat(base: string): Promise<string> {
+    return this.git(["diff", "--numstat", `${base}...HEAD`]);
+  }
+
+  /** `git diff --numstat HEAD`: uncommitted changes to tracked files, for the diff gate. */
+  async worktreeNumstat(): Promise<string> {
+    return this.git(["diff", "--numstat", "HEAD"]);
+  }
+
+  /** Untracked files, which the diff gate treats as changes. */
+  async untrackedFiles(): Promise<string[]> {
+    const out = await this.git(["ls-files", "--others", "--exclude-standard"]);
+    return out.split("\n").map((line) => line.trim()).filter((line) => line !== "");
+  }
+
+  /** Stages exactly one path and commits it. Never uses `git add -A`. */
+  async commitPath(path: string, message: string): Promise<string> {
+    await this.git(["add", "--", path]);
+    await this.git([
+      "-c",
+      `user.name=${this.identity.name}`,
+      "-c",
+      `user.email=${this.identity.email}`,
+      "commit",
+      "-m",
+      message,
+    ]);
+    return this.headSha();
+  }
+
+  /** Plain push, never forced. A rejected push throws. */
+  async push(remote: string, branch: string): Promise<void> {
+    await this.git(["push", remote, branch]);
+  }
+}
