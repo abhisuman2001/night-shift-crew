@@ -69,9 +69,14 @@ async function fixStep(deps: PortDeps): Promise<Record<string, JsonValue>> {
   if ((await deps.git.numstat(deps.base)).trim() !== "") {
     return { fixed: "already-committed" };
   }
+  return runFix(deps, taskFor(deps.issue), `Fix ${deps.issue.rule} in ${deps.issue.file}`);
+}
+
+/** Runs Tirion on the branch, gates the working tree against HEAD, and commits the change with the given message. */
+async function runFix(deps: PortDeps, task: string, message: string): Promise<Record<string, JsonValue>> {
   const run = await runTirion({
     runner: deps.tirion,
-    task: taskFor(deps.issue),
+    task,
     cwd: deps.tirionRun.cwd,
     timeoutSeconds: deps.tirionRun.timeoutSeconds,
     resultFile: deps.tirionRun.resultFile,
@@ -87,7 +92,7 @@ async function fixStep(deps: PortDeps): Promise<Record<string, JsonValue>> {
   if (!gate.ok) {
     throw new Error(`diff gate rejected the change: ${gate.reasons.join("; ")}`);
   }
-  const commit = await deps.git.commitPath(deps.issue.file, `Fix ${deps.issue.rule} in ${deps.issue.file}`);
+  const commit = await deps.git.commitPath(deps.issue.file, message);
   return { fixed: "fixed", lines: gate.lines, commit };
 }
 
@@ -103,6 +108,34 @@ async function pollGate(deps: PortDeps, pr: number): Promise<string> {
     }
   }
   return "TIMEOUT";
+}
+
+/** Tirion's task for the one retry, after the quality gate for the PR returned ERROR. */
+function retryTaskFor(issue: SonarIssue, pr: number): string {
+  return `${taskFor(issue)} The quality gate for pull request ${String(pr)} failed after the first fix; fix what is still wrong in ${issue.file} and change nothing else.`;
+}
+
+/** Bounded fix retries: an ERROR gate sends the issue back to fix at most this many times. */
+const MAX_FIX_ATTEMPTS = 1;
+
+/**
+ * Polls the gate. On ERROR, and only while fixAttempts is under the cap, it runs fix again on the branch,
+ * pushes the new commit and polls once more. A failed retry records ERROR, so the issue closes.
+ */
+async function gateStep(deps: PortDeps, state: Readonly<Record<string, JsonValue>>): Promise<Record<string, JsonValue>> {
+  const pr = numberField(state, "prNumber");
+  const attempts = typeof state["fixAttempts"] === "number" ? state["fixAttempts"] : 0;
+  const status = await pollGate(deps, pr);
+  if (status !== "ERROR" || attempts >= MAX_FIX_ATTEMPTS) {
+    return { gate: status, fixAttempts: attempts };
+  }
+  try {
+    await runFix(deps, retryTaskFor(deps.issue, pr), `Fix ${deps.issue.rule} in ${deps.issue.file} (retry after quality gate ERROR)`);
+    await ensurePushed(deps.git, deps.remote, branchNameFor(deps.issue.key));
+  } catch (error) {
+    return { gate: "ERROR", fixAttempts: attempts + 1, retryError: error instanceof Error ? error.message : String(error) };
+  }
+  return { gate: await pollGate(deps, pr), fixAttempts: attempts + 1 };
 }
 
 /** Merges on a passing gate and closes with needs-human otherwise. Dry runs never merge or close. */
@@ -159,7 +192,7 @@ export function createIssuePorts(deps: PortDeps): IssuePorts {
       });
       return { prNumber: probe.pr.number, prUrl: probe.pr.url, prAction: probe.action };
     },
-    gate: async (state) => ({ gate: await pollGate(deps, numberField(state, "prNumber")) }),
+    gate: async (state) => gateStep(deps, state),
     merge_or_close: async (state) => finishStep(deps, numberField(state, "prNumber"), stringField(state, "gate")),
   };
   const ports = {} as Record<StepName, StepPort>;

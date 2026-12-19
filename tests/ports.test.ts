@@ -176,4 +176,44 @@ describe("createIssuePorts through the workflow", () => {
     expect(events).toContain("step.finished:branch");
     expect(events).toContain("step.failed:fix");
   });
+
+  it("sends an ERROR gate back to fix once, pushes, and merges when the retry passes", async () => {
+    const fakes = freshFakes({}, [], ["ERROR", "OK"]);
+    const result = await runIssueWorkflow({ issueKey: "AX1", ports: createIssuePorts(buildDeps(fakes)), store });
+    expect(result).toMatchObject({ status: "succeeded", terminal: "merged" });
+    expect(fakes.tirionStarts).toBe(2);
+    expect(fakes.git.calls).toEqual(["create nightshift/AX1", "commit src/app.ts", "push nightshift/AX1", "commit src/app.ts", "push nightshift/AX1"]);
+    expect(fakes.gh.calls).toEqual(["create draft=false", "merge"]);
+  });
+
+  it("closes when the gate is still ERROR after the one retry, with no second retry", async () => {
+    const fakes = freshFakes({}, [], ["ERROR", "ERROR"]);
+    const result = await runIssueWorkflow({ issueKey: "AX1", ports: createIssuePorts(buildDeps(fakes)), store });
+    expect(result).toMatchObject({ status: "succeeded", terminal: "closed" });
+    expect(fakes.tirionStarts).toBe(2);
+    expect(fakes.gh.calls).toEqual(["create draft=false", "close", "label needs-human"]);
+  });
+
+  it("closes without committing again when the retry's Tirion run fails", async () => {
+    const fakes = freshFakes({}, [], ["ERROR"]);
+    let starts = 0;
+    const outcomes = new Map<string, boolean>();
+    const tirion: SupervisedRunner = {
+      start: () => {
+        starts += 1;
+        const id = `s${String(starts)}`;
+        outcomes.set(id, starts === 1);
+        return Promise.resolve({ id } as unknown as SubagentSessionRecord);
+      },
+      wait: (id) => {
+        const ok = outcomes.get(id) === true;
+        return Promise.resolve({ id, status: "succeeded", result: { status: ok ? "succeeded" : "failed", exitCode: ok ? 0 : 2 } as unknown as SubagentRunResult } as unknown as SubagentSessionRecord);
+      },
+    };
+    const result = await runIssueWorkflow({ issueKey: "AX1", ports: createIssuePorts(buildDeps(fakes, { tirion })), store });
+    expect(result).toMatchObject({ status: "succeeded", terminal: "closed" });
+    expect(starts).toBe(2);
+    expect(fakes.git.calls.filter((c) => c.startsWith("commit"))).toHaveLength(1);
+    expect(fakes.gh.calls).toEqual(["create draft=false", "close", "label needs-human"]);
+  });
 });

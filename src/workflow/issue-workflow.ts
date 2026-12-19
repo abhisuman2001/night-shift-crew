@@ -95,7 +95,7 @@ export async function runIssueWorkflow(options: RunIssueOptions): Promise<IssueR
     durability: "sync",
     onCheckpoint: (checkpoint) => options.store.save(options.issueKey, checkpoint),
   });
-  const input = { input: { issue: options.issueKey } };
+  const input = { input: { issue: options.issueKey, fixAttempts: 0 } };
   const saved = await options.store.load(options.issueKey);
   if (saved?.phase === "finished") {
     return { status: "already-finished", resumed: true, terminal: undefined, error: undefined };
