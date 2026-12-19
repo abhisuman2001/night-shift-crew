@@ -2,6 +2,7 @@ import type { JsonValue } from "@future-agi/omega-core";
 import type { GitClient } from "../clients/git.js";
 import type { GitHubClient } from "../clients/github.js";
 import { checkDiffGate, type NumstatEntry, parseNumstat } from "../diff-gate.js";
+import { SonarError } from "../clients/sonar.js";
 import type { LogFields } from "../logger.js";
 import { ensureBranch, ensureClosed, ensureMerged, ensurePr, ensurePushed } from "../probes.js";
 import type { SleepFn } from "../retry.js";
@@ -99,7 +100,7 @@ async function runFix(deps: PortDeps, task: string, message: string): Promise<Re
 /** Polls the PR's quality gate until it is OK or ERROR, or the poll budget runs out. */
 async function pollGate(deps: PortDeps, pr: number): Promise<string> {
   for (let attempt = 0; attempt < deps.gatePolls; attempt += 1) {
-    const status = await deps.sonar.projectStatus(deps.projectKey, String(pr));
+    const status = await gateStatus(deps, pr);
     if (status === "OK" || status === "ERROR") {
       return status;
     }
@@ -108,6 +109,18 @@ async function pollGate(deps: PortDeps, pr: number): Promise<string> {
     }
   }
   return "TIMEOUT";
+}
+
+/** A 404 means Sonar has not finished the pull request's analysis yet, so it reads as pending; other errors fail the step. */
+async function gateStatus(deps: PortDeps, pr: number): Promise<string> {
+  try {
+    return await deps.sonar.projectStatus(deps.projectKey, String(pr));
+  } catch (error) {
+    if (error instanceof SonarError && error.status === 404) {
+      return "PENDING";
+    }
+    throw error;
+  }
 }
 
 /** Tirion's task for the one retry, after the quality gate for the PR returned ERROR. */

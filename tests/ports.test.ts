@@ -6,6 +6,7 @@ import type { SubagentRunResult, SubagentSessionRecord } from "@future-agi/omega
 import type { GitClient } from "../src/clients/git.js";
 import type { GitHubClient, PullRequest } from "../src/clients/github.js";
 import { CheckpointStore } from "../src/checkpoint-store.js";
+import { SonarError } from "../src/clients/sonar.js";
 import { loadSafeRules, type SafeRules } from "../src/rules.js";
 import type { SonarIssue } from "../src/scout.js";
 import type { SupervisedRunner } from "../src/tirion.js";
@@ -158,6 +159,28 @@ describe("createIssuePorts through the workflow", () => {
     const result = await runIssueWorkflow({ issueKey: "AX1", ports: createIssuePorts(buildDeps(fakes)), store });
     expect(result.status).toBe("succeeded");
     expect(fakes.tirionStarts).toBe(0);
+  });
+
+  it("keeps polling while Sonar has no analysis for the PR yet (404), then merges on OK", async () => {
+    const fakes = freshFakes({}, [], []);
+    let calls = 0;
+    const sonar: SonarGate = {
+      projectStatus: () => {
+        calls += 1;
+        return calls === 1 ? Promise.reject(new SonarError("HTTP 404 from /api/qualitygates/project_status", 404)) : Promise.resolve("OK");
+      },
+    };
+    const result = await runIssueWorkflow({ issueKey: "AX1", ports: createIssuePorts(buildDeps(fakes, { sonar })), store });
+    expect(result).toMatchObject({ status: "succeeded", terminal: "merged" });
+    expect(calls).toBe(2);
+  });
+
+  it("fails the issue when Sonar errors with anything other than a 404", async () => {
+    const fakes = freshFakes({}, [], []);
+    const sonar: SonarGate = { projectStatus: () => Promise.reject(new SonarError("HTTP 401 from /api/qualitygates/project_status", 401)) };
+    const result = await runIssueWorkflow({ issueKey: "AX1", ports: createIssuePorts(buildDeps(fakes, { sonar })), store });
+    expect(result.status).toBe("failed");
+    expect(result.error).toContain("401");
   });
 
   it("closes with needs-human when the gate never settles", async () => {
