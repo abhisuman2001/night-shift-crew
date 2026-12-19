@@ -66,7 +66,12 @@ export async function runShift(options: ShiftOptions): Promise<ShiftSummary> {
 
 async function runOne(options: ShiftOptions, issue: SonarIssue): Promise<IssueOutcome> {
   try {
-    const result = await runIssueWorkflow({ issueKey: issue.key, ports: options.makePorts(issue), store: options.store });
+    const result = await runIssueWorkflow({
+      issueKey: issue.key,
+      ports: options.makePorts(issue),
+      store: options.store,
+      onResume: (step) => options.log.event("issue.resumed", { issue: issue.key, step }),
+    });
     return { key: issue.key, status: result.status, terminal: result.terminal, error: result.error, resumed: result.resumed };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);

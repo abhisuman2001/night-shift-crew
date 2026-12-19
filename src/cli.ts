@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { CheckpointStore } from "./checkpoint-store.js";
 import { loadConfig, missingLiveSettings } from "./config.js";
 import { createFixtureWorld, fixtureIssues, fixturePorts } from "./fixture.js";
+import { parseCrashPoint } from "./crash-point.js";
 import { RunLogger } from "./logger.js";
 import { runShift } from "./shift.js";
 
@@ -32,7 +33,19 @@ async function main(): Promise<number> {
   const logger = new RunLogger(runDir);
   await logger.init();
   await logger.event("process.started", { mode: args.fixture ? "fixture" : "live", dryRun: args.dryRun });
-  const store = new CheckpointStore(join(runDir, "checkpoints"));
+  // Test hook: NIGHTSHIFT_CRASH_AT=<issueKey>:<step> exits with 137 right after that step's checkpoint is written.
+  const crash = parseCrashPoint(process.env["NIGHTSHIFT_CRASH_AT"]);
+  const store = new CheckpointStore(
+    join(runDir, "checkpoints"),
+    crash === undefined
+      ? undefined
+      : async (key, checkpoint) => {
+          if (key === crash.issueKey && checkpoint.completedNodeIds.includes(crash.step)) {
+            await logger.event("crash.injected", { issue: key, step: crash.step });
+            process.exit(137);
+          }
+        },
+  );
   if (!args.fixture) {
     const missing = missingLiveSettings(config);
     const detail = missing.length > 0 ? `Missing settings: ${missing.join(", ")}.` : "Live wiring is not in this build.";

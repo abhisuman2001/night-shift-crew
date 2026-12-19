@@ -72,10 +72,23 @@ export interface IssueRunResult {
   readonly error: string | undefined;
 }
 
+/** The furthest step in the saved checkpoint's completed nodes, in step order. */
+export function lastCompletedStep(completedNodeIds: readonly string[]): StepName | undefined {
+  let last: StepName | undefined;
+  for (const step of STEP_ORDER) {
+    if (completedNodeIds.includes(step)) {
+      last = step;
+    }
+  }
+  return last;
+}
+
 export interface RunIssueOptions {
   readonly issueKey: string;
   readonly ports: IssuePorts;
   readonly store: CheckpointStore;
+  /** Called before a saved, unfinished checkpoint is resumed, with the last step it completed. */
+  readonly onResume?: (step: StepName) => Promise<void>;
 }
 
 /**
@@ -101,6 +114,10 @@ export async function runIssueWorkflow(options: RunIssueOptions): Promise<IssueR
     return { status: "already-finished", resumed: true, terminal: undefined, error: undefined };
   }
   const resumed = saved !== undefined;
+  const resumeStep = saved === undefined ? undefined : lastCompletedStep(saved.completedNodeIds);
+  if (resumeStep !== undefined) {
+    await options.onResume?.(resumeStep);
+  }
   const output = resumed
     ? await runner.resume(workflow.workflow, input, { checkpoint: saved })
     : await runner.run(workflow.workflow, input);
