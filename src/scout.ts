@@ -95,7 +95,28 @@ export function isSecurityIssue(issue: SonarIssue): boolean {
   return issue.type === "VULNERABILITY" || issue.type === "SECURITY_HOTSPOT" || issue.rule.startsWith("jssecurity:");
 }
 
-/** BLOCKER and CRITICAL security issues, listed under "Needs you" every morning. Reported only, never attempted. */
+/** Paths under committed dependencies or build output, at any depth. */
+export function isThirdParty(path: string): boolean {
+  return /(^|\/)(node_modules|dist)\//.test(path.replaceAll("\\", "/"));
+}
+
+/**
+ * BLOCKER and CRITICAL security issues in Civic_Track's own code, listed under "Needs you" every morning.
+ * Reported only, never attempted. Third-party paths are left to committedDependenciesNote.
+ */
 export function needsYouSecurity(issues: readonly SonarIssue[]): SonarIssue[] {
-  return issues.filter((issue) => isSecurityIssue(issue) && (issue.severity === "BLOCKER" || issue.severity === "CRITICAL"));
+  return issues.filter(
+    (issue) =>
+      isSecurityIssue(issue) &&
+      (issue.severity === "BLOCKER" || issue.severity === "CRITICAL") &&
+      !isThirdParty(issue.file),
+  );
+}
+
+/** One "Needs you" line for node_modules/ committed to the repo, counting every open finding under it. */
+export function committedDependenciesNote(issues: readonly SonarIssue[]): string | undefined {
+  const count = issues.filter((issue) => /(^|\/)node_modules\//.test(issue.file.replaceAll("\\", "/"))).length;
+  return count === 0
+    ? undefined
+    : `node_modules/ is committed to the repo (${String(count)} Sonar findings in third-party code) - remove it from git and rely on package-lock.json`;
 }

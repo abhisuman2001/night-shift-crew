@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { loadSafeRules } from "../src/rules.js";
-import { deniedPathReason, needsYouSecurity, scoutCandidates, type SonarIssue } from "../src/scout.js";
+import { committedDependenciesNote, deniedPathReason, needsYouSecurity, scoutCandidates, type SonarIssue } from "../src/scout.js";
 
 const rules = loadSafeRules(JSON.stringify({
   allowedRules: ["typescript:S1192", "typescript:S3776"],
@@ -44,6 +44,25 @@ describe("needsYouSecurity", () => {
       issue({ key: "n", rule: "typescript:S1192", type: "CODE_SMELL", severity: "BLOCKER" }),
     ]);
     expect(listed.map((s) => s.key)).toEqual(["b", "c"]);
+  });
+
+  it("leaves out third-party node_modules and dist findings", () => {
+    const listed = needsYouSecurity([
+      issue({ key: "a", rule: "python:S4790", type: "SECURITY_HOTSPOT", severity: "CRITICAL", file: "server/node_modules/x/a.py" }),
+      issue({ key: "d", rule: "jssecurity:S3649", type: "VULNERABILITY", severity: "BLOCKER", file: "dist/app.js" }),
+      issue({ key: "c", rule: "jssecurity:S3649", type: "VULNERABILITY", severity: "BLOCKER", file: "server/src/simple-server.js" }),
+    ]);
+    expect(listed.map((s) => s.key)).toEqual(["c"]);
+  });
+
+  it("writes one node_modules note counting all findings under it", () => {
+    const note = committedDependenciesNote([
+      issue({ key: "a", file: "server/node_modules/x/a.py" }),
+      issue({ key: "y", file: "node_modules/y.js" }),
+      issue({ key: "z", file: "src/app.ts" }),
+    ]);
+    expect(note).toBe("node_modules/ is committed to the repo (2 Sonar findings in third-party code) - remove it from git and rely on package-lock.json");
+    expect(committedDependenciesNote([issue({ key: "z", file: "src/app.ts" })])).toBeUndefined();
   });
 });
 
