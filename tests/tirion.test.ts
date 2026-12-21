@@ -1,6 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { SubagentProfile, SubagentRunResult, SubagentSessionRecord } from "@future-agi/omega-core";
-import { attemptsFor, runTirion, type SupervisedRunner, tirionArgs } from "../src/tirion.js";
+import { attemptsFor, keepsPartialEdit, PERMISSION_FAIL, runTirion, type SupervisedRunner, type TirionOutcome, tirionArgs } from "../src/tirion.js";
 
 const base = {
   task: "Fix the smell in src/a.ts",
@@ -45,6 +48,49 @@ function fakeRunner(script: Array<SubagentRunResult | { error: string }>): { run
 }
 
 const noSleep = (): Promise<void> => Promise.resolve();
+
+/** The result file Tirion writes when a run was refused a permission it could not ask for. */
+const PERMISSION_FAIL_RECORD = { exit_classification: "permission_fail", incomplete: { reason: "fail_on_ask" } };
+
+describe("permission_fail outcome", () => {
+  let dir: string;
+
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), "tirion-result-"));
+  });
+
+  afterEach(async () => {
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  /** Runs Tirion twice into a failure, with the given result file contents (or none). */
+  async function failedRun(record: unknown): Promise<TirionOutcome> {
+    const resultFile = join(dir, "AX1.json");
+    if (record !== undefined) {
+      await writeFile(resultFile, JSON.stringify(record), "utf8");
+    }
+    const fake = fakeRunner([runResult("failed", 1), runResult("failed", 1)]);
+    return runTirion({ ...base, resultFile, runner: fake.runner, sleep: noSleep });
+  }
+
+  it("keeps the edit when permission_fail left a change in the tree", async () => {
+    const outcome = await failedRun(PERMISSION_FAIL_RECORD);
+    expect(outcome).toMatchObject({ ok: false, partial: true, classification: PERMISSION_FAIL });
+    expect(keepsPartialEdit(outcome, true)).toBe(true);
+  });
+
+  it("fails a permission_fail run that left no change", async () => {
+    const outcome = await failedRun(PERMISSION_FAIL_RECORD);
+    expect(outcome).toMatchObject({ reason: "Tirion failed with exit 1 after 2 attempt(s) (permission_fail)" });
+    expect(keepsPartialEdit(outcome, false)).toBe(false);
+  });
+
+  it("fails a plain exit 1 even when the tree changed", async () => {
+    const outcome = await failedRun(undefined);
+    expect(outcome).toEqual({ ok: false, reason: "Tirion failed with exit 1 after 2 attempt(s)", exitCode: 1, attempts: 2 });
+    expect(keepsPartialEdit(outcome, true)).toBe(false);
+  });
+});
 
 describe("tirionArgs", () => {
   it("passes the task in --prompt and forbids network and asking", () => {

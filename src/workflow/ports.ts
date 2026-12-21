@@ -8,7 +8,7 @@ import { ensureBranch, ensureClosed, ensureMerged, ensurePr, ensurePushed } from
 import type { SleepFn } from "../retry.js";
 import type { SafeRules } from "../rules.js";
 import type { SonarIssue } from "../scout.js";
-import { runTirion, type SupervisedRunner } from "../tirion.js";
+import { keepsPartialEdit, runTirion, type SupervisedRunner } from "../tirion.js";
 import { type IssuePorts, type StepName, type StepPort, STEP_ORDER } from "./issue-workflow.js";
 
 export interface SonarGate {
@@ -84,11 +84,14 @@ async function runFix(deps: PortDeps, task: string, message: string): Promise<Re
     maxModelRequests: deps.tirionRun.maxModelRequests,
     sleep: deps.sleep,
   });
-  if (!run.ok) {
-    throw new Error(run.reason);
-  }
   const untracked: NumstatEntry[] = (await deps.git.untrackedFiles()).map((path) => ({ path, added: 1, deleted: 0 }));
   const entries: NumstatEntry[] = [...parseNumstat(await deps.git.worktreeNumstat()), ...untracked];
+  if (!run.ok) {
+    if (!keepsPartialEdit(run, entries.length > 0)) {
+      throw new Error(run.reason);
+    }
+    await deps.log.event("tirion.partial", { issue: deps.issue.key, message: "edit kept, verification left to Gatekeeper", reason: run.reason });
+  }
   const gate = checkDiffGate(entries, deps.issue.file, deps.rules);
   if (!gate.ok) {
     throw new Error(`diff gate rejected the change: ${gate.reasons.join("; ")}`);

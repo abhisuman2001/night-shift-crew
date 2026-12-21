@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { LocalSandbox, type SubagentProfile, type SubagentRunResult, type SubagentSessionRecord } from "@future-agi/omega-core";
 import { defaultSleep, type SleepFn } from "./retry.js";
 
@@ -5,6 +6,10 @@ import { defaultSleep, type SleepFn } from "./retry.js";
 export const EXIT_PROVIDER_UNREACHABLE = 75;
 export const EXIT_FAILED = 1;
 export const EXIT_TIMED_OUT = 143;
+
+/** The exit classification Tirion writes when a run was refused a permission it could not ask for. */
+export const PERMISSION_FAIL = "permission_fail";
+const FAIL_ON_ASK = "fail_on_ask";
 
 /** The part of the supervisor this module uses. Tests supply a fake of this shape. */
 export interface SupervisedRunner {
@@ -26,7 +31,16 @@ export interface TirionRunOptions {
 
 export type TirionOutcome =
   | { readonly ok: true; readonly result: SubagentRunResult; readonly attempts: number }
-  | { readonly ok: false; readonly reason: string; readonly exitCode: number | undefined; readonly attempts: number };
+  | {
+      readonly ok: false;
+      readonly reason: string;
+      readonly exitCode: number | undefined;
+      readonly attempts: number;
+      /** Tirion's exit classification from its result file, when it wrote one. */
+      readonly classification?: string;
+      /** True when the run stopped on a refused permission (permission_fail with fail_on_ask): any edit it left stands. */
+      readonly partial?: true;
+    };
 
 /** Builds the Tirion argument list. The task is passed in --prompt; no network is allowed. */
 export function tirionArgs(options: Omit<TirionRunOptions, "runner" | "sleep" | "backoffMs" | "task"> & { readonly task: string }): string[] {
@@ -57,6 +71,28 @@ export function attemptsFor(exitCode: number | undefined): number {
     return 2;
   }
   return 1;
+}
+
+/** What Tirion's result file says about a failed run. A missing or unreadable file says neither. */
+export async function readFailure(resultFile: string): Promise<{ readonly classification: string | undefined; readonly partial: boolean }> {
+  let record: unknown;
+  try {
+    record = JSON.parse(await readFile(resultFile, "utf8"));
+  } catch {
+    return { classification: undefined, partial: false };
+  }
+  if (typeof record !== "object" || record === null) {
+    return { classification: undefined, partial: false };
+  }
+  const classification = "exit_classification" in record && typeof record.exit_classification === "string" ? record.exit_classification : undefined;
+  const incomplete = "incomplete" in record ? record.incomplete : undefined;
+  const stopped = typeof incomplete === "object" && incomplete !== null && "reason" in incomplete && incomplete.reason === FAIL_ON_ASK;
+  return { classification, partial: classification === PERMISSION_FAIL && stopped };
+}
+
+/** A run that stopped on a refused permission keeps its edit when the working tree changed: the diff gate and the checks decide. */
+export function keepsPartialEdit(outcome: TirionOutcome, hasChange: boolean): boolean {
+  return !outcome.ok && outcome.partial === true && hasChange;
 }
 
 /**
@@ -90,11 +126,15 @@ export async function runTirion(options: TirionRunOptions): Promise<TirionOutcom
     }
     const allowed = attemptsFor(result.exitCode);
     if (attempts >= allowed) {
+      const failure = await readFailure(options.resultFile);
+      const tag = failure.classification === PERMISSION_FAIL ? ` (${PERMISSION_FAIL})` : "";
       return {
         ok: false,
-        reason: `Tirion ${result.status} with exit ${String(result.exitCode)} after ${String(attempts)} attempt(s)`,
+        reason: `Tirion ${result.status} with exit ${String(result.exitCode)} after ${String(attempts)} attempt(s)${tag}`,
         exitCode: result.exitCode,
         attempts,
+        ...(failure.classification === undefined ? {} : { classification: failure.classification }),
+        ...(failure.partial ? { partial: true as const } : {}),
       };
     }
     await sleep(backoff * attempts);
