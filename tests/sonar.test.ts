@@ -163,6 +163,24 @@ describe("SonarClient.searchOpenIssues", () => {
   });
 });
 
+describe("SonarClient.latestAnalysisDate", () => {
+  it("returns the date of the newest analysis", async () => {
+    const fake = fakeHttp([{ body: { analyses: [{ date: "2026-05-01T10:00:00+0000" }] } }]);
+    expect(await client(fake.http, []).latestAnalysisDate("proj")).toBe("2026-05-01T10:00:00+0000");
+    expect(fake.urls[0]).toContain("project=proj");
+  });
+
+  it("returns undefined when the project has no analysis yet", async () => {
+    const fake = fakeHttp([{ body: { analyses: [] } }]);
+    expect(await client(fake.http, []).latestAnalysisDate("proj")).toBeUndefined();
+  });
+
+  it("rejects a body without analyses", async () => {
+    const fake = fakeHttp([{ body: { paging: {} } }]);
+    await expect(client(fake.http, []).latestAnalysisDate("proj")).rejects.toThrow("missing analyses");
+  });
+});
+
 describe("SonarClient.projectStatus", () => {
   it("returns the gate status for a pull request", async () => {
     const fake = fakeHttp([{ body: { projectStatus: { status: "OK" } } }]);

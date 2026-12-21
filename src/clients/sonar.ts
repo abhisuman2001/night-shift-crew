@@ -168,13 +168,17 @@ export class SonarClient {
     return requireString(body["projectStatus"]["status"], "projectStatus.status");
   }
 
-  /** True when Sonar has no analysis queued or running for the project, so a re-scan sees the finished numbers. */
-  async analysisIdle(projectKey: string): Promise<boolean> {
-    const body = await this.getJson("/api/ce/component", { component: projectKey });
-    if (!isRecord(body) || !Array.isArray(body["queue"])) {
-      throw new SonarError("unexpected Sonar response: missing queue", undefined);
+  /** Date of the project's newest analysis, or undefined when none has run. Compare it with the merge time. */
+  async latestAnalysisDate(projectKey: string): Promise<string | undefined> {
+    const body = await this.getJson("/api/project_analyses/search", { project: projectKey, ps: "1" });
+    if (!isRecord(body) || !Array.isArray(body["analyses"])) {
+      throw new SonarError("unexpected Sonar response: missing analyses", undefined);
     }
-    return body["queue"].length === 0;
+    const [newest] = body["analyses"];
+    if (newest === undefined) {
+      return undefined;
+    }
+    return requireString(isRecord(newest) ? newest["date"] : undefined, "analyses[0].date");
   }
 
   private async getJson(path: string, params: Readonly<Record<string, string>>): Promise<unknown> {
