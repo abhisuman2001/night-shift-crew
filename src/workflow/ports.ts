@@ -65,10 +65,29 @@ function stringField(state: Readonly<Record<string, JsonValue>>, key: string): s
   return value;
 }
 
-/** Tirion's change, gated on the working tree, then committed. Skips Tirion when the commit already exists. */
+/**
+ * The diff gate for the branch's change against origin/base: it must not be empty, must change exactly the issue's
+ * file, and must stay within the limits. Returns the changed line count.
+ */
+function gateDiff(deps: PortDeps, entries: readonly NumstatEntry[]): number {
+  if (entries.length === 0) {
+    throw new Error(`empty diff: ${branchNameFor(deps.issue.key)} has no change ahead of ${deps.remote}/${deps.base}`);
+  }
+  const gate = checkDiffGate(entries, deps.issue.file, deps.rules);
+  if (!gate.ok) {
+    throw new Error(`diff gate rejected the change: ${gate.reasons.join("; ")}`);
+  }
+  return gate.lines;
+}
+
+/**
+ * Tirion's change, gated on the working tree, then committed. Skips Tirion only when origin/base...HEAD already
+ * changes the issue's file. The gate runs on both paths, so a resumed branch is judged the same as a fresh one.
+ */
 async function fixStep(deps: PortDeps): Promise<Record<string, JsonValue>> {
-  if ((await deps.git.numstat(deps.base)).trim() !== "") {
-    return { fixed: "already-committed" };
+  const committed = parseNumstat(await deps.git.numstat(`${deps.remote}/${deps.base}`));
+  if (committed.some((entry) => entry.path === deps.issue.file)) {
+    return { fixed: "already-committed", lines: gateDiff(deps, committed) };
   }
   return runFix(deps, taskFor(deps.issue), `Fix ${deps.issue.rule} in ${deps.issue.file}`);
 }
@@ -92,12 +111,14 @@ async function runFix(deps: PortDeps, task: string, message: string): Promise<Re
     }
     await deps.log.event("tirion.partial", { issue: deps.issue.key, message: "edit kept, verification left to Gatekeeper", reason: run.reason });
   }
-  const gate = checkDiffGate(entries, deps.issue.file, deps.rules);
-  if (!gate.ok) {
-    throw new Error(`diff gate rejected the change: ${gate.reasons.join("; ")}`);
+  if (entries.length === 0) {
+    throw new Error(`empty diff: Tirion left no change to commit in ${deps.issue.file}`);
   }
+  gateDiff(deps, entries);
   const commit = await deps.git.commitPath(deps.issue.file, message);
-  return { fixed: "fixed", lines: gate.lines, commit };
+  // The gate runs again on the branch as committed, so an earlier commit on the branch is judged too.
+  const lines = gateDiff(deps, parseNumstat(await deps.git.numstat(`${deps.remote}/${deps.base}`)));
+  return { fixed: "fixed", lines, commit };
 }
 
 /** Polls the PR's quality gate until it is OK or ERROR, or the poll budget runs out. */

@@ -52,6 +52,7 @@ function buildDeps(fakes: Fakes, overrides: Partial<PortDeps> = {}): PortDeps {
     untrackedFiles: () => Promise.resolve(fakes.git.untracked),
     commitPath: (path: string) => {
       fakes.git.calls.push(`commit ${path}`);
+      fakes.git.numstat = fakes.git.worktree;
       return Promise.resolve("newsha");
     },
   } as unknown as GitClient;
@@ -158,6 +159,32 @@ describe("createIssuePorts through the workflow", () => {
     const fakes = freshFakes({ numstat: "1\t1\tsrc/app.ts\n" });
     const result = await runIssueWorkflow({ issueKey: "AX1", ports: createIssuePorts(buildDeps(fakes)), store });
     expect(result.status).toBe("succeeded");
+    expect(fakes.tirionStarts).toBe(0);
+  });
+
+  it("runs Tirion on resume when the old branch has no commit touching the issue file", async () => {
+    const fakes = freshFakes({ local: true, numstat: "" });
+    await createIssuePorts(buildDeps(fakes)).fix({});
+    expect(fakes.tirionStarts).toBe(1);
+    expect(fakes.git.calls).toEqual(["commit src/app.ts"]);
+  });
+
+  it("runs Tirion when the committed diff changes only other files", async () => {
+    const fakes = freshFakes({ numstat: "1\t1\tsrc/other.ts\n" });
+    await createIssuePorts(buildDeps(fakes)).fix({});
+    expect(fakes.tirionStarts).toBe(1);
+  });
+
+  it("fails a resumed run whose Tirion left no change, with reason empty diff", async () => {
+    const fakes = freshFakes({ local: true, numstat: "", worktree: "" });
+    await expect(createIssuePorts(buildDeps(fakes)).fix({})).rejects.toThrow("empty diff");
+    expect(fakes.tirionStarts).toBe(1);
+    expect(fakes.git.calls.some((c) => c.startsWith("commit"))).toBe(false);
+  });
+
+  it("gates a skipped fix too: a committed second file fails without running Tirion", async () => {
+    const fakes = freshFakes({ numstat: "1\t1\tsrc/app.ts\n2\t0\tsrc/other.ts\n" });
+    await expect(createIssuePorts(buildDeps(fakes)).fix({})).rejects.toThrow("diff gate rejected the change");
     expect(fakes.tirionStarts).toBe(0);
   });
 
