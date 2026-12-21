@@ -10,7 +10,9 @@ import { loadSafeRules } from "./rules.js";
 import { buildScoutReport, formatScoutReport } from "./scout-report.js";
 import { readFileSync } from "node:fs";
 import { writeReport } from "./reporter.js";
-import { runShift, type ShiftSummary } from "./shift.js";
+import { runShift, type ShiftOptions, type ShiftSummary } from "./shift.js";
+import { loadShiftWindow, type ShiftWindow } from "./shift-window.js";
+import { awaitMainAnalysis } from "./analysis-wait.js";
 
 interface Args {
   readonly fixture: boolean;
@@ -24,6 +26,16 @@ interface Args {
   /** Keeps the fixture's git and GitHub state in runs/<date>/fixture-world.json, so a restart finds it. */
   readonly persistFixture: boolean;
 }
+
+/** Watch re-scan interval when nothing is startable. */
+const WATCH_MS = 30 * 60_000;
+/** Heartbeat interval, so the log shows the crew is alive. */
+const HEARTBEAT_MS = 10 * 60_000;
+/** How long to wait for main-branch analysis after a merge before carrying on. */
+const ANALYSIS_TIMEOUT_MS = 20 * 60_000;
+const ANALYSIS_POLL_MS = 30_000;
+
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 function positiveFlag(argv: readonly string[], flag: string): number | undefined {
   const at = argv.indexOf(flag);
@@ -70,11 +82,18 @@ interface LiveInput {
   readonly runDir: string;
   readonly logger: RunLogger;
   readonly store: CheckpointStore;
+  readonly window: ShiftWindow;
 }
 
-/** A real shift: clone, Sonar read, Scout, then each issue through its own checkpointed workflow. */
+/** Ledger entries written since the shift started: the starts an earlier run already counted against tonight's cap. */
+async function startsSince(sinceMs: number): Promise<number> {
+  const ledger = await readLedger(LEDGER_PATH);
+  return Object.values(ledger).filter((entry) => Date.parse(entry.at) >= sinceMs).length;
+}
+
+/** A real shift: clone, then the deadline loop of scans, paced starts and checkpointed issue runs until the deadline. */
 async function runLive(input: LiveInput): Promise<number> {
-  const { args, config, runDir, logger, store } = input;
+  const { args, config, runDir, logger, store, window } = input;
   const missing = missingLiveSettings(config);
   if (missing.length > 0) {
     console.error(`Missing settings: ${missing.join(", ")}. Use --fixture for the offline run.`);
@@ -82,43 +101,68 @@ async function runLive(input: LiveInput): Promise<number> {
   }
   const world = createLiveWorld({ config, runDir, dryRun: args.dryRun, log: logger });
   await world.prepare();
-  const issues = await world.sonar.searchOpenIssues(world.projectKey);
   const cap = Math.min(config.maxFixesPerNight, args.max ?? config.maxFixesPerNight);
-  await logger.event("sonar.open", { phase: "before", count: issues.length });
-  const attempted = attemptedKeys(await readLedger(LEDGER_PATH));
-  for (const line of buildScoutReport(issues, world.rules, cap, attempted).needsYou) {
+  const first = await world.sonar.searchOpenIssues(world.projectKey);
+  await logger.event("sonar.open", { phase: "before", count: first.length });
+  for (const line of buildScoutReport(first, world.rules, cap, attemptedKeys(await readLedger(LEDGER_PATH))).needsYou) {
     await logger.event("needs_you", { text: line });
   }
   const summary: ShiftSummary = await runShift({
-    issues,
+    scan: () => world.sonar.searchOpenIssues(world.projectKey),
+    attempted: async () => attemptedKeys(await readLedger(LEDGER_PATH)),
+    recordOutcome: async (outcome) => {
+      // A crashed issue stays out of the ledger so the next start resumes it; every other outcome is final.
+      if (outcome.status !== "crashed") {
+        await recordAttempt(LEDGER_PATH, outcome.key, {
+          status: outcome.status,
+          terminal: outcome.terminal,
+          at: new Date().toISOString(),
+        });
+      }
+    },
     rules: world.rules,
     cap,
-    attempted,
-    deadlineMs: Date.now() + config.shiftHours * 3_600_000,
+    startedBefore: await startsSince(window.startedAt),
+    spendCapUsd: config.maxSpendUsd,
+    // No run reports its spend yet, so the guard counts only what a run reports; see docs/PLAN.md Open issues.
+    spentBeforeUsd: 0,
+    paceMs: config.paceMinutes * 60_000,
+    watchMs: WATCH_MS,
+    heartbeatMs: HEARTBEAT_MS,
+    deadlineMs: window.deadlineMs,
+    awaitAnalysis: (sinceMs) =>
+      awaitMainAnalysis(world.sonar, world.projectKey, sinceMs, {
+        timeoutMs: ANALYSIS_TIMEOUT_MS,
+        pollMs: ANALYSIS_POLL_MS,
+        now: () => Date.now(),
+        sleep,
+      }),
     now: () => Date.now(),
+    sleep,
     store,
     makePorts: world.makePorts,
     log: logger,
   });
-  // A crashed issue stays out of the ledger so the next start resumes it; every other outcome is final.
-  for (const outcome of summary.outcomes) {
-    if (outcome.status !== "crashed") {
-      await recordAttempt(LEDGER_PATH, outcome.key, {
-        status: outcome.status,
-        terminal: outcome.terminal,
-        at: new Date().toISOString(),
-      });
-    }
-  }
   const after = await world.sonar.searchOpenIssues(world.projectKey);
   await logger.event("sonar.open", { phase: "after", count: after.length });
   await writeReport(runDir, basename(runDir));
+  await endShift(logger, summary);
   console.log(JSON.stringify(summary, null, 2));
-  return summary.outcomes.every((outcome) => outcome.status === "succeeded" || outcome.status === "already-finished") ? 0 : 1;
+  return 0;
+}
+
+/** The last line of a shift: the deadline has passed and the report is written. */
+async function endShift(logger: RunLogger, summary: ShiftSummary): Promise<void> {
+  const fixed = summary.outcomes.filter((outcome) => outcome.status === "succeeded").length;
+  await logger.event("shift.ended", {
+    fixed,
+    failed: summary.outcomes.length - fixed,
+    stoppedAtDeadline: summary.stoppedAtDeadline,
+  });
 }
 
 /**
- * Entry point. --fixture runs one shift against the in-memory world and needs no credentials. --scout prints
+ * Entry point. --fixture runs the loop against the in-memory world and needs no credentials. --scout prints
  * tonight's picks read-only. A live run needs the Sonar, GitHub and repo settings (see .env.example).
  */
 async function main(): Promise<number> {
@@ -127,10 +171,22 @@ async function main(): Promise<number> {
   if (args.scout) {
     return runScout(args, config);
   }
-  const runDir = join("runs", new Date().toISOString().slice(0, 10));
+  const date = new Date().toISOString().slice(0, 10);
+  // A fixture run gets its own folder, so its shift.json cannot resume a live night's clock.
+  const runDir = join("runs", args.fixture ? `fixture-${date}` : date);
   const logger = new RunLogger(runDir);
   await logger.init();
   await logger.event("process.started", { mode: args.fixture ? "fixture" : "live", dryRun: args.dryRun });
+  const window = await loadShiftWindow(join(runDir, "shift.json"), Date.now(), config.shiftHours);
+  if (window.resumed) {
+    await logger.event("resumed", {
+      message: "resumed",
+      startedAt: new Date(window.startedAt).toISOString(),
+      deadline: new Date(window.deadlineMs).toISOString(),
+    });
+  } else {
+    await logger.event("shift.started", { deadline: new Date(window.deadlineMs).toISOString(), shiftHours: config.shiftHours });
+  }
   // Test hook: NIGHTSHIFT_CRASH_AT=<issueKey>:<step> exits with 137 right after that step's checkpoint is written.
   const crash = parseCrashPoint(process.env["NIGHTSHIFT_CRASH_AT"]);
   const store = new CheckpointStore(join(runDir, "checkpoints"), async (key, checkpoint) => {
@@ -141,7 +197,7 @@ async function main(): Promise<number> {
     }
   });
   if (!args.fixture) {
-    return runLive({ args, config, runDir, logger, store });
+    return runLive({ args, config, runDir, logger, store, window });
   }
   const world = createFixtureWorld({
     issues: fixtureIssues(args.issues),
@@ -151,19 +207,35 @@ async function main(): Promise<number> {
   if (!Number.isFinite(stepDelayMs) || stepDelayMs < 0) {
     throw new Error("NIGHTSHIFT_FIXTURE_STEP_DELAY_MS needs a non-negative number");
   }
+  const attempted = new Set<string>();
   const summary = await runShift({
-    issues: world.issues,
+    scan: () => Promise.resolve(world.issues),
+    attempted: () => Promise.resolve(attempted),
+    recordOutcome: (outcome) => {
+      if (outcome.status !== "crashed") {
+        attempted.add(outcome.key);
+      }
+      return Promise.resolve();
+    },
     rules: world.rules,
     cap: config.maxFixesPerNight,
-    attempted: new Set(),
-    deadlineMs: Date.now() + config.shiftHours * 3_600_000,
+    startedBefore: 0,
+    spendCapUsd: config.maxSpendUsd,
+    spentBeforeUsd: 0,
+    paceMs: config.paceMinutes * 60_000,
+    watchMs: WATCH_MS,
+    heartbeatMs: HEARTBEAT_MS,
+    deadlineMs: window.deadlineMs,
+    awaitAnalysis: () => Promise.resolve(true),
     now: () => Date.now(),
+    sleep,
     store,
     makePorts: fixturePorts(world, { dryRun: args.dryRun, log: logger, stepDelayMs }),
     log: logger,
-  });
+  } satisfies ShiftOptions);
+  await endShift(logger, summary);
   console.log(JSON.stringify(summary, null, 2));
-  return summary.outcomes.every((outcome) => outcome.status === "succeeded" || outcome.status === "already-finished") ? 0 : 1;
+  return 0;
 }
 
 main().then(
