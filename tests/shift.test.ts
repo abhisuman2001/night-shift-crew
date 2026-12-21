@@ -158,6 +158,22 @@ describe("runShift", () => {
     expect(world.state.prs[0]?.state).toBe("MERGED");
   });
 
+  it("logs the fixer->gatekeeper hand-off when the PR is written", async () => {
+    const world = createFixtureWorld();
+    const clock = fakeClock();
+    const rec = recordingLog(clock.now);
+    await runShift(baseOptions(world, clock, rec.log, { deadlineMs: 60 * MIN }));
+    expect(messages(rec.entries).some((text) => text.startsWith("handoff fixer->gatekeeper issue=FIX-1 rule="))).toBe(true);
+  });
+
+  it("logs the gatekeeper->fixer retry hand-off when the gate returns ERROR", async () => {
+    const world = createFixtureWorld({ gateStatus: "ERROR" });
+    const clock = fakeClock();
+    const rec = recordingLog(clock.now);
+    await runShift(baseOptions(world, clock, rec.log, { deadlineMs: 60 * MIN }));
+    expect(messages(rec.entries).some((text) => text.startsWith("handoff gatekeeper->fixer issue=FIX-1 retry=1 summary="))).toBe(true);
+  });
+
   it("re-scans before a pick and never re-picks an issue the ledger holds", async () => {
     const world = createFixtureWorld();
     const clock = fakeClock();

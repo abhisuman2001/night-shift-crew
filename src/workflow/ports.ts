@@ -1,4 +1,5 @@
 import type { JsonValue } from "@future-agi/omega-core";
+import { deterministicDraft, type GateFacts, type Gatekeeper, type PrDraft, type PrFacts } from "../agents/gatekeeper-agent.js";
 import type { GitClient } from "../clients/git.js";
 import type { GitHubClient } from "../clients/github.js";
 import { checkDiffGate, type NumstatEntry, parseNumstat } from "../diff-gate.js";
@@ -20,6 +21,8 @@ export interface PortDeps {
   readonly git: GitClient;
   readonly gh: GitHubClient;
   readonly sonar: SonarGate;
+  /** Writes the PR text and the gate-failure summary. Absent: the deterministic text is used. Never decides a merge. */
+  readonly gatekeeper?: Gatekeeper;
   readonly tirion: SupervisedRunner;
   readonly tirionRun: {
     readonly cwd: string;
@@ -147,9 +150,32 @@ async function gateStatus(deps: PortDeps, pr: number): Promise<string> {
   }
 }
 
-/** Tirion's task for the one retry, after the quality gate for the PR returned ERROR. */
-function retryTaskFor(issue: SonarIssue, pr: number): string {
-  return `${taskFor(issue)} The quality gate for pull request ${String(pr)} failed after the first fix; fix what is still wrong in ${issue.file} and change nothing else.`;
+/** Tirion's task for the one retry, after the quality gate for the PR returned ERROR, with the Gatekeeper's summary. */
+function retryTaskFor(issue: SonarIssue, pr: number, summary: string): string {
+  return `${taskFor(issue)} The quality gate for pull request ${String(pr)} failed after the first fix; fix what is still wrong in ${issue.file} and change nothing else. Gatekeeper's summary: ${summary}`;
+}
+
+/** The Sonar rule page for a rule key, on SonarCloud's standard coding-rules path. */
+function sonarRuleUrl(rule: string): string {
+  return `https://sonarcloud.io/coding_rules?open=${encodeURIComponent(rule)}`;
+}
+
+/** The Gatekeeper writes the PR text, logged as a hand-off. Without a Gatekeeper the deterministic text is used. */
+async function writePr(deps: PortDeps, facts: PrFacts): Promise<PrDraft> {
+  if (deps.gatekeeper === undefined) {
+    return deterministicDraft(facts);
+  }
+  await deps.log.event("handoff", { from: "fixer", to: "gatekeeper", issue: facts.issueKey, message: `handoff fixer->gatekeeper issue=${facts.issueKey} rule=${facts.rule}` });
+  return deps.gatekeeper.describePr(facts);
+}
+
+/** The gate-failure summary for the Fixer's retry, one line, logged as the hand-off gatekeeper->fixer. */
+async function gateSummary(deps: PortDeps, pr: number, gate: string): Promise<string> {
+  const facts: GateFacts = { issueKey: deps.issue.key, prNumber: pr, gate, rule: deps.issue.rule, file: deps.issue.file };
+  const raw = deps.gatekeeper === undefined ? `Sonar quality gate ${gate} on PR ${String(pr)}; fix what is still wrong in ${deps.issue.file}.` : await deps.gatekeeper.summarizeGateFailure(facts);
+  const summary = raw.replace(/\s+/g, " ").trim().slice(0, 400);
+  await deps.log.event("handoff", { from: "gatekeeper", to: "fixer", issue: deps.issue.key, message: `handoff gatekeeper->fixer issue=${deps.issue.key} retry=1 summary=${summary}` });
+  return summary;
 }
 
 /** Bounded fix retries: an ERROR gate sends the issue back to fix at most this many times. */
@@ -166,8 +192,9 @@ async function gateStep(deps: PortDeps, state: Readonly<Record<string, JsonValue
   if (status !== "ERROR" || attempts >= MAX_FIX_ATTEMPTS) {
     return { gate: status, fixAttempts: attempts };
   }
+  const summary = await gateSummary(deps, pr, status);
   try {
-    await runFix(deps, retryTaskFor(deps.issue, pr), `Fix ${deps.issue.rule} in ${deps.issue.file} (retry after quality gate ERROR)`);
+    await runFix(deps, retryTaskFor(deps.issue, pr, summary), `Fix ${deps.issue.rule} in ${deps.issue.file} (retry after quality gate ERROR)`);
     await ensurePushed(deps.git, deps.remote, branchNameFor(deps.issue.key));
   } catch (error) {
     return { gate: "ERROR", fixAttempts: attempts + 1, retryError: error instanceof Error ? error.message : String(error) };
@@ -223,16 +250,25 @@ export function createIssuePorts(deps: PortDeps): IssuePorts {
       return { checked: deps.checkCommands.length };
     },
     push: async () => ({ push: await ensurePushed(deps.git, deps.remote, branch) }),
-    open_pr: async () => {
+    open_pr: async (state) => {
       // GitHub refuses a PR with no commits between base and head, so the guard fails here with a clear reason.
       if ((await deps.git.commitsAhead(`${deps.remote}/${deps.base}`, branch)) === 0) {
         throw new Error(`branch ${branch} has no commits ahead of ${deps.remote}/${deps.base}; no pull request opened`);
       }
+      const facts: PrFacts = {
+        issueKey: key,
+        rule: deps.issue.rule,
+        ruleUrl: sonarRuleUrl(deps.issue.rule),
+        file: deps.issue.file,
+        message: deps.issue.message,
+        lines: typeof state["lines"] === "number" ? state["lines"] : 0,
+      };
+      const draft = await writePr(deps, facts);
       const probe = await ensurePr(deps.gh, {
         head: branch,
         base: deps.base,
-        title: `Fix ${deps.issue.rule} in ${deps.issue.file}`,
-        body: `Automated fix for Sonar issue ${key} (${deps.issue.rule}): ${deps.issue.message}`,
+        title: draft.title,
+        body: draft.body,
         draft: deps.dryRun,
       });
       return { prNumber: probe.pr.number, prUrl: probe.pr.url, prAction: probe.action };

@@ -12,6 +12,8 @@ import type { ShiftLog } from "./shift.js";
 import type { SupervisedRunner } from "./tirion.js";
 import type { IssuePorts } from "./workflow/issue-workflow.js";
 import { applyTirionPermissions, tirionHome } from "./tirion-permissions.js";
+import { agentProvider } from "./agents/model.js";
+import { createGatekeeper, fixtureGatekeeperReply } from "./agents/gatekeeper-agent.js";
 import { branchNameFor, createIssuePorts } from "./workflow/ports.js";
 
 /** The crew's own clone of the target. Never the user's checkout. */
@@ -134,6 +136,7 @@ export function createLiveWorld(options: LiveWorldOptions): LiveWorld {
         git,
         gh,
         sonar,
+        gatekeeper: createGatekeeper(agentProvider(config.crewModel, fixtureGatekeeperReply)),
         tirion,
         tirionRun: {
           cwd: clone,

@@ -6,6 +6,8 @@ import { loadSafeRules, type SafeRules } from "./rules.js";
 import type { SonarIssue } from "./scout.js";
 import type { ShiftLog } from "./shift.js";
 import type { SupervisedRunner } from "./tirion.js";
+import { createGatekeeper, fixtureGatekeeperReply } from "./agents/gatekeeper-agent.js";
+import { agentProvider, FAKE_AGENT_MODEL } from "./agents/model.js";
 import { createIssuePorts, type SonarGate } from "./workflow/ports.js";
 import type { IssuePorts } from "./workflow/issue-workflow.js";
 
@@ -247,6 +249,8 @@ export function fixturePorts(world: FixtureWorld, options: { readonly dryRun: bo
       git: world.git,
       gh: world.gh,
       sonar: world.sonar,
+      // Fixture runs never reach a model API: the Gatekeeper is the scripted fake.
+      gatekeeper: createGatekeeper(agentProvider(FAKE_AGENT_MODEL, fixtureGatekeeperReply)),
       tirion: world.tirion,
       tirionRun: { cwd: "fixture", timeoutSeconds: 600, resultFile: `fixture-${issue.key}.json`, maxModelRequests: 20 },
       rules: world.rules,
