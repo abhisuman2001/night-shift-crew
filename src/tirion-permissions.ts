@@ -19,10 +19,13 @@ export const PROTECTED_PATTERNS: readonly string[] = [
   "**/package-lock.json",
 ];
 
-/** Edit and read everything in the clone, then deny the protected paths. Shell rules are left as they are. */
+/**
+ * Edit and read everything in the clone, deny the protected paths, and deny every shell command: the Fixer edits only,
+ * and the crew's Gatekeeper runs the checks. A refused command then answers the call instead of failing the run.
+ */
 export function permissionSettingsToml(): string {
   const allow = ["Edit(**)", "Read(**)"];
-  const deny = PROTECTED_PATTERNS.flatMap((pattern) => [`Edit(${pattern})`, `Read(${pattern})`]);
+  const deny = ["Bash(*)", ...PROTECTED_PATTERNS.flatMap((pattern) => [`Edit(${pattern})`, `Read(${pattern})`])];
   return [
     "# Written by the night-shift crew for its own clone (work/target). Not part of Civic_Track.",
     "[permissions]",

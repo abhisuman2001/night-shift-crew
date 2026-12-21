@@ -46,6 +46,12 @@ describe("permissionSettingsToml", () => {
     }
   });
 
+  it("denies every shell command outright rather than asking", () => {
+    const toml = permissionSettingsToml();
+    expect(toml).toContain('deny = ["Bash(*)", ');
+    expect(toml).not.toContain('ask = ["Bash');
+  });
+
   it("refuses protected paths and still allows ordinary source", () => {
     for (const path of [".env", ".env.local", "server/.env", "server/database.sqlite", "server/src/migrations/001.ts", "server/src/auth/login.ts", "client/node_modules/x/index.js", "server/dist/app.js", "package.json", "client/package-lock.json"]) {
       expect(matchesAnyDeny(path), path).toBe(true);
