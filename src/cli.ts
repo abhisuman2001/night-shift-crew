@@ -153,20 +153,20 @@ async function runLive(input: LiveInput): Promise<number> {
   });
   const after = await world.sonar.searchOpenIssues(world.projectKey);
   await logger.event("sonar.open", { phase: "after", count: after.length });
-  await writeReport(runDir, basename(runDir));
-  await endShift(logger, summary);
+  await finishShift(logger, runDir, summary);
   console.log(JSON.stringify(summary, null, 2));
   return 0;
 }
 
-/** The last line of a shift: the deadline has passed and the report is written. */
-async function endShift(logger: RunLogger, summary: ShiftSummary): Promise<void> {
+/** The last lines of a shift: the deadline has passed. Logs shift.ended, then writes the morning report from the run log. */
+async function finishShift(logger: RunLogger, runDir: string, summary: ShiftSummary): Promise<void> {
   const fixed = summary.outcomes.filter((outcome) => outcome.status === "succeeded").length;
   await logger.event("shift.ended", {
     fixed,
     failed: summary.outcomes.length - fixed,
     stoppedAtDeadline: summary.stoppedAtDeadline,
   });
+  await writeReport(runDir, basename(runDir));
 }
 
 /**
@@ -242,7 +242,7 @@ async function main(): Promise<number> {
     makePorts: fixturePorts(world, { dryRun: args.dryRun, log: logger, stepDelayMs }),
     log: logger,
   } satisfies ShiftOptions);
-  await endShift(logger, summary);
+  await finishShift(logger, runDir, summary);
   console.log(JSON.stringify(summary, null, 2));
   return 0;
 }
