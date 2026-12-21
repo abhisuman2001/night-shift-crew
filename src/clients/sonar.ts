@@ -1,5 +1,6 @@
 import { backoffMs, defaultSleep, parseRetryAfter, type SleepFn } from "../retry.js";
 import type { SonarIssue } from "../scout.js";
+import { trimTrailing } from "../trim.js";
 
 /** The subset of an HTTP response the client reads. Tests supply fakes of this shape. */
 export interface HttpResponse {
@@ -126,7 +127,7 @@ export class SonarClient {
   private readonly baseDelayMs: number;
 
   constructor(options: SonarClientOptions) {
-    this.baseUrl = options.baseUrl.replace(/\/+$/, "");
+    this.baseUrl = trimTrailing(options.baseUrl, "/");
     this.authorization = `Basic ${Buffer.from(`${options.token}:`).toString("base64")}`;
     this.http = options.http;
     this.sleep = options.sleep ?? defaultSleep;

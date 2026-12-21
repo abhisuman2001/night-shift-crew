@@ -1,6 +1,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { trimEdges, trimTrailing } from "./trim.js";
 
 /**
  * Paths the Fixer may never edit or read, even inside the clone. The diff gate is the real control; this keeps the
@@ -47,7 +48,7 @@ export function tirionHome(env: NodeJS.ProcessEnv = process.env, platform: NodeJ
 }
 
 function normalizePath(path: string): string {
-  return path.replace(/^\\\\\?\\/, "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+  return trimTrailing(path.replace(/^\\\\\?\\/, "").replace(/\\/g, "/"), "/").toLowerCase();
 }
 
 /**
@@ -61,7 +62,7 @@ export function workspaceDirFor(registry: string, clone: string): string {
     const id = /^id = "([^"]+)"/m.exec(block)?.[1];
     const label = /^label = "([^"]+)"/m.exec(block)?.[1];
     if (id !== undefined && label !== undefined && displays.includes(wanted)) {
-      const slug = label.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+      const slug = trimEdges(label.toLowerCase().replace(/[^a-z0-9]+/g, "-"), "-");
       return `${slug}-${id}`;
     }
   }

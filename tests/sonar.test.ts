@@ -181,6 +181,15 @@ describe("SonarClient.latestAnalysisDate", () => {
   });
 });
 
+describe("SonarClient base URL", () => {
+  it("trims every trailing slash from the base URL before building a request", async () => {
+    const fake = fakeHttp([{ body: { analyses: [] } }]);
+    const sonar = new SonarClient({ baseUrl: "https://sonar.example///", token: "tok", http: fake.http, sleep: () => Promise.resolve() });
+    await sonar.latestAnalysisDate("proj");
+    expect(fake.urls[0]?.startsWith("https://sonar.example/api/")).toBe(true);
+  });
+});
+
 describe("SonarClient.projectStatus", () => {
   it("returns the gate status for a pull request", async () => {
     const fake = fakeHttp([{ body: { projectStatus: { status: "OK" } } }]);

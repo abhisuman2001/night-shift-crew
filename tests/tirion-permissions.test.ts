@@ -66,6 +66,19 @@ describe("workspaceDirFor", () => {
   });
 });
 
+describe("workspaceDirFor edge cases", () => {
+  it("slugs a label with leading and trailing dashes and matches a display path with trailing backslashes", () => {
+    const registry = [
+      "[[workspaces]]",
+      'id = "abc123"',
+      'label = "-- My Work! --"',
+      "[[workspaces.paths]]",
+      "display = '\\\\?\\F:\\Hackathons\\Night-shift-hackathon\\work\\target\\\\'",
+    ].join("\n");
+    expect(workspaceDirFor(registry, CLONE)).toBe("my-work-abc123");
+  });
+});
+
 describe("applyTirionPermissions", () => {
   let home: string;
 
