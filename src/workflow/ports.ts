@@ -46,7 +46,7 @@ export function branchNameFor(issueKey: string): string {
 }
 
 function taskFor(issue: SonarIssue): string {
-  return `Fix ${issue.rule} at ${issue.file}:${String(issue.line ?? 1)}: ${issue.message}. Change only ${issue.file}. Never touch .env files, migrations, auth code or package files.`;
+  return `Fix ${issue.rule} at ${issue.file}:${String(issue.line ?? 1)}: ${issue.message}. Edit only ${issue.file}, and no other file. Do not run any shell commands, builds or tests: the crew's Gatekeeper runs tsc and jest itself after your edit. Never touch .env files, migrations, auth code or package files.`;
 }
 
 function numberField(state: Readonly<Record<string, JsonValue>>, key: string): number {
