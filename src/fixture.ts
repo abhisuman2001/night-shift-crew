@@ -171,6 +171,7 @@ export function createFixtureWorld(options: { readonly gateStatus?: string; read
       return Promise.resolve();
     },
     numstat: () => Promise.resolve(state.commits.some((commit) => commit.startsWith(`${state.current}:`)) ? `1\t1\t${FIXTURE_ISSUE.file}\n` : ""),
+    commitsAhead: (_base: string, branch: string) => Promise.resolve(state.commits.filter((commit) => commit.startsWith(`${branch}:`)).length),
     worktreeNumstat: () => Promise.resolve(`1\t1\t${FIXTURE_ISSUE.file}\n`),
     untrackedFiles: () => Promise.resolve([]),
     commitPath: (path: string, message: string) => {

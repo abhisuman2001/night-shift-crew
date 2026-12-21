@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { attemptedKeys, readLedger, recordAttempt } from "../src/ledger.js";
+import { attemptedKeys, readLedger, recordAttempt, retryableKeys } from "../src/ledger.js";
 
 let dir: string;
 
@@ -27,6 +27,16 @@ describe("attempted ledger", () => {
     await recordAttempt(path, "AX3", entry);
     expect(attemptedKeys(await readLedger(path))).toEqual(new Set(["AX3"]));
     expect((await readLedger(path))["AX3"]?.attempts).toBe(2);
+  });
+
+  it("lists only the permission_fail entries that may be retried now", async () => {
+    const path = join(dir, "runs", "attempted.json");
+    const entry = { status: "failed", terminal: undefined, at: "t", reason: "permission_fail" };
+    await recordAttempt(path, "AX5", entry);
+    await recordAttempt(path, "AX6", { status: "failed", terminal: undefined, at: "t" });
+    expect(retryableKeys(await readLedger(path))).toEqual(new Set(["AX5"]));
+    await recordAttempt(path, "AX5", entry);
+    expect(retryableKeys(await readLedger(path))).toEqual(new Set());
   });
 
   it("keeps any other failure permanently attempted", async () => {
