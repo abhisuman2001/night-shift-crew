@@ -14,6 +14,7 @@ import { runShift, type ShiftOptions, type ShiftSummary } from "./shift.js";
 import { loadShiftWindow, type ShiftWindow } from "./shift-window.js";
 import { awaitMainAnalysis } from "./analysis-wait.js";
 import { tirionSpendUsd } from "./spend.js";
+import { pointTo, resolveShiftRun } from "./shift-session.js";
 
 interface Args {
   readonly fixture: boolean;
@@ -24,8 +25,10 @@ interface Args {
   readonly issues: number;
   /** Caps the live run at N issues, below MAX_FIXES_PER_NIGHT when smaller. */
   readonly max: number | undefined;
-  /** Keeps the fixture's git and GitHub state in runs/<date>/fixture-world.json, so a restart finds it. */
+  /** Keeps the fixture's git and GitHub state in runs/<shift>/fixture-world.json, so a restart finds it. */
   readonly persistFixture: boolean;
+  /** Starts a new shift. Refused while the pointed shift has not logged shift.ended. */
+  readonly newShift: boolean;
 }
 
 /** Watch re-scan interval when nothing is startable. */
@@ -58,6 +61,7 @@ function parseArgs(argv: readonly string[]): Args {
     issues: positiveFlag(argv, "--issues") ?? 1,
     max: positiveFlag(argv, "--max"),
     persistFixture: argv.includes("--persist-fixture"),
+    newShift: argv.includes("--new-shift"),
   };
 }
 
@@ -179,16 +183,21 @@ async function main(): Promise<number> {
   if (args.scout) {
     return runScout(args, config);
   }
-  const date = new Date().toISOString().slice(0, 10);
-  // A fixture run gets its own folder, so its shift.json cannot resume a live night's clock.
-  const runDir = join("runs", args.fixture ? `fixture-${date}` : date);
+  const nowMs = Date.now();
+  // The pointed shift resumes until it logs shift.ended; otherwise this start opens a new folder named by its start minute.
+  const run = await resolveShiftRun({ fixture: args.fixture, nowMs, forceNew: args.newShift });
+  const runDir = run.runDir;
   const logger = new RunLogger(runDir);
   await logger.init();
-  await logger.event("process.started", { mode: args.fixture ? "fixture" : "live", dryRun: args.dryRun });
-  const window = await loadShiftWindow(join(runDir, "shift.json"), Date.now(), config.shiftHours);
+  await logger.event("process.started", { mode: args.fixture ? "fixture" : "live", dryRun: args.dryRun, shift: run.id });
+  const window = await loadShiftWindow(join(runDir, "shift.json"), nowMs, config.shiftHours);
+  if (!run.resumed) {
+    await pointTo(run.id, args.fixture);
+  }
   if (window.resumed) {
     await logger.event("resumed", {
       message: "resumed",
+      shift: run.id,
       startedAt: new Date(window.startedAt).toISOString(),
       deadline: new Date(window.deadlineMs).toISOString(),
     });
