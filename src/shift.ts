@@ -80,7 +80,6 @@ export async function runShift(options: ShiftOptions): Promise<ShiftSummary> {
   let lastStartAt = Number.NEGATIVE_INFINITY;
   let nextActionAt = now();
   let nextBeatAt = now() + options.heartbeatMs;
-  let stoppedAtDeadline = false;
   /** Crashed issues stay out of the ledger so a restart resumes them, but this run must not loop on one. */
   const crashedThisRun = new Set<string>();
 
@@ -111,12 +110,12 @@ export async function runShift(options: ShiftOptions): Promise<ShiftSummary> {
 
   /** Runs one piece of work, logging heartbeats while it is in flight. */
   const monitored = async <T>(work: Promise<T>): Promise<T> => {
-    let finished = false;
+    const state = { finished: false };
     const done = work.then((value) => {
-      finished = true;
+      state.finished = true;
       return value;
     });
-    while (!finished) {
+    while (!state.finished) {
       await beatIfDue();
       const step = Math.max(1, Math.min(nextBeatAt, now() + CHECK_MS) - now());
       await Promise.race([done.then(() => undefined), sleep(step)]);
@@ -149,7 +148,6 @@ export async function runShift(options: ShiftOptions): Promise<ShiftSummary> {
   await log.event("shift.loop", { deadline: new Date(options.deadlineMs).toISOString() });
   for (;;) {
     if (now() >= options.deadlineMs) {
-      stoppedAtDeadline = true;
       break;
     }
     const paceUntil = lastStartAt + options.paceMs;
@@ -187,7 +185,7 @@ export async function runShift(options: ShiftOptions): Promise<ShiftSummary> {
     }
   }
   await log.event("shift.deadline", { started, outcomes: outcomes.length });
-  return { selected, skipped, outcomes, stoppedAtDeadline };
+  return { selected, skipped, outcomes, stoppedAtDeadline: now() >= options.deadlineMs };
 }
 
 async function runOne(options: ShiftOptions, issue: SonarIssue): Promise<IssueOutcome> {

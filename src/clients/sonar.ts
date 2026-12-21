@@ -174,7 +174,7 @@ export class SonarClient {
     if (!isRecord(body) || !Array.isArray(body["analyses"])) {
       throw new SonarError("unexpected Sonar response: missing analyses", undefined);
     }
-    const [newest] = body["analyses"];
+    const newest: unknown = (body["analyses"] as unknown[])[0];
     if (newest === undefined) {
       return undefined;
     }
