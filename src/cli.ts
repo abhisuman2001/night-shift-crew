@@ -13,6 +13,7 @@ import { writeReport } from "./reporter.js";
 import { runShift, type ShiftOptions, type ShiftSummary } from "./shift.js";
 import { loadShiftWindow, type ShiftWindow } from "./shift-window.js";
 import { awaitMainAnalysis } from "./analysis-wait.js";
+import { tirionSpendUsd } from "./spend.js";
 
 interface Args {
   readonly fixture: boolean;
@@ -91,6 +92,12 @@ async function startsSince(sinceMs: number): Promise<number> {
   return Object.values(ledger).filter((entry) => Date.parse(entry.at) >= sinceMs).length;
 }
 
+/** Tonight's spend so far: the costs the ledger recorded since the shift started. */
+async function spentSince(sinceMs: number): Promise<number> {
+  const ledger = await readLedger(LEDGER_PATH);
+  return Object.values(ledger).reduce((sum, entry) => sum + (Date.parse(entry.at) >= sinceMs ? (entry.costUsd ?? 0) : 0), 0);
+}
+
 /** A real shift: clone, then the deadline loop of scans, paced starts and checkpointed issue runs until the deadline. */
 async function runLive(input: LiveInput): Promise<number> {
   const { args, config, runDir, logger, store, window } = input;
@@ -117,6 +124,7 @@ async function runLive(input: LiveInput): Promise<number> {
           status: outcome.status,
           terminal: outcome.terminal,
           at: new Date().toISOString(),
+          costUsd: outcome.costUsd,
         });
       }
     },
@@ -124,8 +132,8 @@ async function runLive(input: LiveInput): Promise<number> {
     cap,
     startedBefore: await startsSince(window.startedAt),
     spendCapUsd: config.maxSpendUsd,
-    // No run reports its spend yet, so the guard counts only what a run reports; see docs/PLAN.md Open issues.
-    spentBeforeUsd: 0,
+    spentBeforeUsd: await spentSince(window.startedAt),
+    spendOf: (key) => tirionSpendUsd(join(runDir, "tirion", `${key}.json`)),
     paceMs: config.paceMinutes * 60_000,
     watchMs: WATCH_MS,
     heartbeatMs: HEARTBEAT_MS,
@@ -222,6 +230,7 @@ async function main(): Promise<number> {
     startedBefore: 0,
     spendCapUsd: config.maxSpendUsd,
     spentBeforeUsd: 0,
+    spendOf: () => Promise.resolve(undefined),
     paceMs: config.paceMinutes * 60_000,
     watchMs: WATCH_MS,
     heartbeatMs: HEARTBEAT_MS,

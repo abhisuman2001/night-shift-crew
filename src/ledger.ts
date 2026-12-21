@@ -9,6 +9,8 @@ export interface LedgerEntry {
   readonly status: string;
   readonly terminal: string | undefined;
   readonly at: string;
+  /** Spend the run reported, in USD, when it reported any. */
+  readonly costUsd?: number | undefined;
 }
 
 export type Ledger = Readonly<Record<string, LedgerEntry>>;

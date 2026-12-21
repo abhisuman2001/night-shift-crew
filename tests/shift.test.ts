@@ -94,6 +94,7 @@ describe("runShift", () => {
       startedBefore: 0,
       spendCapUsd: 3,
       spentBeforeUsd: 0,
+      spendOf: () => Promise.resolve(undefined),
       paceMs: 0,
       watchMs: 30 * MIN,
       heartbeatMs: 10 * MIN,
@@ -158,6 +159,20 @@ describe("runShift", () => {
     expect(summary.selected).toEqual(["FIX-1"]);
     expect(messages(rec.entries).some((text) => text.startsWith("watch: cap reached"))).toBe(true);
     expect(summary.stoppedAtDeadline).toBe(true);
+  });
+
+  it("stops starting issues once reported spend reaches the cap", async () => {
+    const world = createFixtureWorld({ issues: [FIXTURE_ISSUE, { ...FIXTURE_ISSUE, key: "FIX-2" }] });
+    const clock = fakeClock();
+    const rec = recordingLog(clock.now);
+    const summary = await runShift(baseOptions(world, clock, rec.log, {
+      spendCapUsd: 1,
+      spendOf: (key) => Promise.resolve(key === "FIX-1" ? 1.5 : undefined),
+      deadlineMs: 60 * MIN,
+    }));
+    expect(summary.selected).toEqual(["FIX-1"]);
+    expect(summary.outcomes[0]?.costUsd).toBe(1.5);
+    expect(messages(rec.entries).some((text) => text.startsWith("watch: spend cap reached"))).toBe(true);
   });
 
   it("counts starts from earlier runs against the cap", async () => {

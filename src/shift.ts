@@ -24,6 +24,8 @@ export interface ShiftOptions {
   readonly spendCapUsd: number;
   /** Spend already recorded tonight by earlier runs. */
   readonly spentBeforeUsd: number;
+  /** The spend one finished run reported, in USD, or undefined when it reported none. */
+  readonly spendOf: (key: string) => Promise<number | undefined>;
   /** Minimum time between two issue starts. */
   readonly paceMs: number;
   /** How often the crew re-scans when it has nothing to start. */
@@ -164,7 +166,8 @@ export async function runShift(options: ShiftOptions): Promise<ShiftSummary> {
     started += 1;
     selected.push(issue.key);
     await log.event("issue.started", { issue: issue.key, index: started, cap: options.cap });
-    const outcome = await monitored(runOne(options, issue));
+    const finished = await monitored(runOne(options, issue));
+    const outcome: IssueOutcome = { ...finished, costUsd: await options.spendOf(issue.key) };
     spent += outcome.costUsd ?? 0;
     outcomes.push(outcome);
     if (outcome.status === "crashed") {
