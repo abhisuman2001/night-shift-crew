@@ -30,6 +30,15 @@ export const NON_INTERACTIVE_ENV: Readonly<Record<string, string>> = {
   GH_PROMPT_DISABLED: "1",
 };
 
+/** git asks the gh CLI for credentials, so a push never needs Git Credential Manager's GUI. Passed via env, so no config file is written. */
+export const GIT_CREDENTIAL_ENV: Readonly<Record<string, string>> = {
+  GIT_CONFIG_COUNT: "2",
+  GIT_CONFIG_KEY_0: "credential.helper",
+  GIT_CONFIG_VALUE_0: "",
+  GIT_CONFIG_KEY_1: "credential.helper",
+  GIT_CONFIG_VALUE_1: "!gh auth git-credential",
+};
+
 const POSIX = process.platform !== "win32";
 
 /** Windows: lists every descendant of a pid by walking Win32_Process parent links. Empty when the query fails. */
@@ -100,7 +109,7 @@ export const runProcess = (program: string, args: readonly string[], cwd: string
       cwd,
       windowsHide: true,
       detached: POSIX,
-      env: { ...process.env, ...NON_INTERACTIVE_ENV },
+      env: { ...process.env, ...NON_INTERACTIVE_ENV, ...GIT_CREDENTIAL_ENV },
       stdio: ["ignore", "pipe", "pipe"],
     });
     let stdout = "";

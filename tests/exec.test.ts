@@ -43,6 +43,11 @@ describe("timeouts and non-interactive env", () => {
     }
   }, 20_000);
 
+  it("points git at the gh credential helper through the environment", async () => {
+    const result = await runProcess(process.execPath, ["-e", "process.stdout.write(process.env.GIT_CONFIG_VALUE_1)"], process.cwd());
+    expect(result.stdout).toBe("!gh auth git-credential");
+  });
+
   it("sets the non-interactive variables so no credential prompt can open", async () => {
     const result = await runProcess(process.execPath, ["-e", "process.stdout.write(process.env.GIT_TERMINAL_PROMPT + ',' + process.env.GH_PROMPT_DISABLED)"], process.cwd());
     expect(result.stdout).toBe("0,1");
