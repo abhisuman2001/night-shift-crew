@@ -19,6 +19,22 @@ describe("attempted ledger", () => {
     expect(await readLedger(join(dir, "attempted.json"))).toEqual({});
   });
 
+  it("keeps a permission_fail retryable once, then closes it", async () => {
+    const path = join(dir, "runs", "attempted.json");
+    const entry = { status: "failed", terminal: undefined, at: "t", reason: "permission_fail" };
+    await recordAttempt(path, "AX3", entry);
+    expect(attemptedKeys(await readLedger(path))).toEqual(new Set());
+    await recordAttempt(path, "AX3", entry);
+    expect(attemptedKeys(await readLedger(path))).toEqual(new Set(["AX3"]));
+    expect((await readLedger(path))["AX3"]?.attempts).toBe(2);
+  });
+
+  it("keeps any other failure permanently attempted", async () => {
+    const path = join(dir, "runs", "attempted.json");
+    await recordAttempt(path, "AX4", { status: "failed", terminal: undefined, at: "t" });
+    expect(attemptedKeys(await readLedger(path))).toEqual(new Set(["AX4"]));
+  });
+
   it("keeps earlier entries when a new one is recorded", async () => {
     const path = join(dir, "runs", "attempted.json");
     await recordAttempt(path, "AX1", { status: "succeeded", terminal: "draft-only", at: "2026-12-19T01:00:00Z" });

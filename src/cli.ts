@@ -5,6 +5,7 @@ import { createFixtureWorld, fixtureIssues, fixturePorts } from "./fixture.js";
 import { parseCrashPoint } from "./crash-point.js";
 import { createLiveWorld, createSonarReader } from "./live.js";
 import { attemptedKeys, LEDGER_PATH, readLedger, recordAttempt } from "./ledger.js";
+import { PERMISSION_FAIL } from "./tirion.js";
 import { RunLogger } from "./logger.js";
 import { loadSafeRules } from "./rules.js";
 import { buildScoutReport, formatScoutReport } from "./scout-report.js";
@@ -129,6 +130,7 @@ async function runLive(input: LiveInput): Promise<number> {
           terminal: outcome.terminal,
           at: new Date().toISOString(),
           costUsd: outcome.costUsd,
+          reason: outcome.error?.includes(PERMISSION_FAIL) === true ? PERMISSION_FAIL : undefined,
         });
       }
     },
