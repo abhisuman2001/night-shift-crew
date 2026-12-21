@@ -1,5 +1,53 @@
+import { readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { runOrThrow, runProcess } from "../src/clients/exec.js";
+import { runOrThrow, runProcess, timeoutFor } from "../src/clients/exec.js";
+
+const alive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+async function eventually(check: () => boolean, ms: number): Promise<boolean> {
+  const until = Date.now() + ms;
+  while (Date.now() < until) {
+    if (check()) {
+      return true;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  return check();
+}
+
+describe("timeouts and non-interactive env", () => {
+  it("gives git and gh 120 s and every other command 600 s", () => {
+    expect(timeoutFor("git")).toBe(120_000);
+    expect(timeoutFor("gh")).toBe(120_000);
+    expect(timeoutFor("cmd")).toBe(600_000);
+  });
+
+  it("kills a program that outlives its timeout, together with the children it started", async () => {
+    const pidFile = join(tmpdir(), `nightshift-exec-${String(process.pid)}-${String(Date.now())}.pid`);
+    const script = `const {spawn}=require('child_process');const fs=require('fs');const g=spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'ignore'});fs.writeFileSync(${JSON.stringify(pidFile)},String(g.pid));setInterval(()=>{},1000);`;
+    try {
+      await expect(runProcess(process.execPath, ["-e", script], process.cwd(), { timeoutMs: 3000 })).rejects.toThrow("timed out after");
+      const grandchild = Number(readFileSync(pidFile, "utf8"));
+      expect(await eventually(() => !alive(grandchild), 5000)).toBe(true);
+    } finally {
+      rmSync(pidFile, { force: true });
+    }
+  }, 20_000);
+
+  it("sets the non-interactive variables so no credential prompt can open", async () => {
+    const result = await runProcess(process.execPath, ["-e", "process.stdout.write(process.env.GIT_TERMINAL_PROMPT + ',' + process.env.GH_PROMPT_DISABLED)"], process.cwd());
+    expect(result.stdout).toBe("0,1");
+  });
+});
 
 describe("runProcess", () => {
   it("returns the exit code and stdout of a finished program", async () => {
