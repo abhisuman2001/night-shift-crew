@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { GitClient } from "../src/clients/git.js";
 import type { GitHubClient, PullRequest } from "../src/clients/github.js";
-import { ensureBranch, ensureClosed, ensureMerged, ensurePr, ensurePushed } from "../src/probes.js";
+import { ensureBranch, ensureClosed, ensureMerged, ensurePr, ensurePushed, startFreshBranch } from "../src/probes.js";
 
 type Calls = string[];
 
@@ -54,6 +54,32 @@ function fakeGh(prs: PullRequest[], state?: PullRequest["state"]): { gh: GitHubC
 
 const pr = (number: number, state: PullRequest["state"]): PullRequest => ({ number, state, url: `u${String(number)}` });
 
+function fakeFresh(opts: { local?: boolean; remote?: string; localAhead?: number; remoteAhead?: number }): { git: GitClient; calls: Calls } {
+  const calls: Calls = [];
+  const git = {
+    localBranchExists: () => Promise.resolve(opts.local ?? false),
+    remoteBranchSha: () => Promise.resolve(opts.remote),
+    fetch: (remote: string, ref: string) => {
+      calls.push(`fetch ${remote} ${ref}`);
+      return Promise.resolve();
+    },
+    commitsAhead: (_ref: string, rev: string) => Promise.resolve(rev === "nightshift/AX1" ? (opts.localAhead ?? 0) : (opts.remoteAhead ?? 0)),
+    syncTo: (remote: string, base: string) => {
+      calls.push(`sync ${remote} ${base}`);
+      return Promise.resolve();
+    },
+    deleteBranch: (b: string) => {
+      calls.push(`delete ${b}`);
+      return Promise.resolve();
+    },
+    deleteRemoteBranch: (remote: string, b: string) => {
+      calls.push(`delete-remote ${remote} ${b}`);
+      return Promise.resolve();
+    },
+  } as unknown as GitClient;
+  return { git, calls };
+}
+
 describe("ensureBranch", () => {
   it("reuses a local branch by checking it out", async () => {
     const fake = fakeGit({ local: true });
@@ -70,6 +96,38 @@ describe("ensureBranch", () => {
   it("refuses when only origin has the branch", async () => {
     const fake = fakeGit({ remote: "deadbeef" });
     await expect(ensureBranch(fake.git, "origin", "nightshift/AX1", "main")).rejects.toThrow("refusing to overwrite");
+    expect(fake.calls).toEqual([]);
+  });
+});
+
+describe("startFreshBranch", () => {
+  it("deletes an empty local branch and its empty remote copy, then syncs to base", async () => {
+    const fake = fakeFresh({ local: true, remote: "old" });
+    expect(await startFreshBranch(fake.git, "origin", "nightshift/AX1", "main")).toBe("deleted");
+    expect(fake.calls).toEqual([
+      "fetch origin main",
+      "fetch origin nightshift/AX1",
+      "sync origin main",
+      "delete nightshift/AX1",
+      "delete-remote origin nightshift/AX1",
+    ]);
+  });
+
+  it("keeps a local branch that has a commit ahead of base", async () => {
+    const fake = fakeFresh({ local: true, localAhead: 1 });
+    expect(await startFreshBranch(fake.git, "origin", "nightshift/AX1", "main")).toBe("kept");
+    expect(fake.calls).toEqual(["fetch origin main"]);
+  });
+
+  it("keeps the branch when only origin has a commit ahead of base", async () => {
+    const fake = fakeFresh({ remote: "deadbeef", remoteAhead: 2 });
+    expect(await startFreshBranch(fake.git, "origin", "nightshift/AX1", "main")).toBe("kept");
+    expect(fake.calls).toEqual(["fetch origin main", "fetch origin nightshift/AX1"]);
+  });
+
+  it("does nothing when neither side has the branch", async () => {
+    const fake = fakeFresh({});
+    expect(await startFreshBranch(fake.git, "origin", "nightshift/AX1", "main")).toBe("none");
     expect(fake.calls).toEqual([]);
   });
 });

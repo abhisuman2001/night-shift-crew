@@ -75,6 +75,43 @@ export async function ensureMerged(gh: Pick<GitHubClient, "prState" | "squashMer
   return "merged";
 }
 
+export type FreshAction = "none" | "kept" | "deleted";
+
+/**
+ * Retry start: removes the issue's branch, locally and on origin, when it holds no commit beyond origin/base, so the
+ * retry branches from the current base. A branch with a commit ahead is kept for the resume probes to judge.
+ */
+export async function startFreshBranch(
+  git: Pick<GitClient, "localBranchExists" | "remoteBranchSha" | "fetch" | "commitsAhead" | "syncTo" | "deleteBranch" | "deleteRemoteBranch">,
+  remote: string,
+  branch: string,
+  base: string,
+): Promise<FreshAction> {
+  const baseRef = `${remote}/${base}`;
+  const local = await git.localBranchExists(branch);
+  const remoteSha = await git.remoteBranchSha(remote, branch);
+  if (!local && remoteSha === undefined) {
+    return "none";
+  }
+  await git.fetch(remote, base);
+  if (remoteSha !== undefined) {
+    await git.fetch(remote, branch);
+  }
+  const localAhead = local ? await git.commitsAhead(baseRef, branch) : 0;
+  const remoteAhead = remoteSha === undefined ? 0 : await git.commitsAhead(baseRef, remoteSha);
+  if (localAhead > 0 || remoteAhead > 0) {
+    return "kept";
+  }
+  await git.syncTo(remote, base);
+  if (local) {
+    await git.deleteBranch(branch);
+  }
+  if (remoteSha !== undefined) {
+    await git.deleteRemoteBranch(remote, branch);
+  }
+  return "deleted";
+}
+
 export type CloseAction = "closed" | "already-closed";
 
 /** Closes with a comment and the needs-human label unless the PR is already closed or merged. */

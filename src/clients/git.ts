@@ -77,6 +77,26 @@ export class GitClient {
     return this.headSha();
   }
 
+  /** Fetches one ref from the remote so its commits exist locally. */
+  async fetch(remote: string, ref: string): Promise<void> {
+    await this.git(["fetch", remote, ref]);
+  }
+
+  /** The number of commits reachable from rev but not from ref. */
+  async commitsAhead(ref: string, rev: string): Promise<number> {
+    return Number((await this.git(["rev-list", "--count", `${ref}..${rev}`])).trim());
+  }
+
+  /** Deletes a local branch. Only the retry start calls it, after checking the branch has no commit ahead of base. */
+  async deleteBranch(branch: string): Promise<void> {
+    await this.git(["branch", "-D", branch]);
+  }
+
+  /** Deletes the branch on the remote. A plain push of a deletion, never forced. */
+  async deleteRemoteBranch(remote: string, branch: string): Promise<void> {
+    await this.git(["push", remote, "--delete", branch]);
+  }
+
   /** Plain push, never forced. A rejected push throws. */
   async push(remote: string, branch: string): Promise<void> {
     await this.git(["push", remote, branch]);
