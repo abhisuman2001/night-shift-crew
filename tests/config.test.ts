@@ -5,7 +5,8 @@ describe("config", () => {
   it("applies defaults when the environment is empty", () => {
     const config = loadConfig({});
     expect(config.sonarUrl).toBe("https://sonarcloud.io");
-    expect(config.maxFixesPerNight).toBe(5);
+    expect(config.maxFixesPerNight).toBe(12);
+    expect(config.paceMinutes).toBe(25);
     expect(config.maxDiffLines).toBe(200);
     expect(config.shiftHours).toBe(7);
     expect(config.maxSpendUsd).toBe(3);

@@ -168,6 +168,15 @@ export class SonarClient {
     return requireString(body["projectStatus"]["status"], "projectStatus.status");
   }
 
+  /** True when Sonar has no analysis queued or running for the project, so a re-scan sees the finished numbers. */
+  async analysisIdle(projectKey: string): Promise<boolean> {
+    const body = await this.getJson("/api/ce/component", { component: projectKey });
+    if (!isRecord(body) || !Array.isArray(body["queue"])) {
+      throw new SonarError("unexpected Sonar response: missing queue", undefined);
+    }
+    return body["queue"].length === 0;
+  }
+
   private async getJson(path: string, params: Readonly<Record<string, string>>): Promise<unknown> {
     const url = `${this.baseUrl}${path}?${new URLSearchParams(params).toString()}`;
     const headers = { Authorization: this.authorization, Accept: "application/json" };

@@ -8,6 +8,8 @@ export interface CrewConfig {
   readonly maxFixesPerNight: number;
   readonly maxDiffLines: number;
   readonly shiftHours: number;
+  /** Minimum minutes between two issue starts. */
+  readonly paceMinutes: number;
   readonly maxSpendUsd: number;
   readonly discordWebhookUrl: string | undefined;
   readonly crewModel: string;
@@ -40,9 +42,10 @@ export function loadConfig(env: Env): CrewConfig {
     sonarProjectKey: optional(env, "SONAR_PROJECT_KEY"),
     githubToken: optional(env, "GITHUB_TOKEN"),
     targetRepo: optional(env, "TARGET_REPO"),
-    maxFixesPerNight: positiveNumber(env, "MAX_FIXES_PER_NIGHT", 5),
+    maxFixesPerNight: positiveNumber(env, "MAX_FIXES_PER_NIGHT", 12),
     maxDiffLines: positiveNumber(env, "MAX_DIFF_LINES", 200),
     shiftHours: positiveNumber(env, "SHIFT_HOURS", 7),
+    paceMinutes: positiveNumber(env, "PACE_MINUTES", 25),
     maxSpendUsd: positiveNumber(env, "MAX_SPEND_USD", 3),
     discordWebhookUrl: optional(env, "DISCORD_WEBHOOK_URL"),
     crewModel: optional(env, "CREW_MODEL") ?? "anthropic:claude-haiku-5-5",
