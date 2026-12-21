@@ -1,6 +1,7 @@
 import type { CheckpointStore } from "./checkpoint-store.js";
 import type { LogFields } from "./logger.js";
 import type { SafeRules } from "./rules.js";
+import type { ScoutReviewer } from "./agents/scout-agent.js";
 import { type ScoutSkip, scoutCandidates, type SonarIssue } from "./scout.js";
 import { type IssuePorts, runIssueWorkflow } from "./workflow/issue-workflow.js";
 
@@ -32,6 +33,8 @@ export interface ShiftOptions {
   readonly paceMs: number;
   /** How often the crew re-scans when it has nothing to start. */
   readonly watchMs: number;
+  /** Ends the loop as soon as nothing can start, instead of watching until the deadline. The offline fixture uses it. */
+  readonly stopWhenIdle?: boolean;
   /** How often a heartbeat line is logged. */
   readonly heartbeatMs: number;
   /** No new issue starts at or after this epoch time in milliseconds. */
@@ -43,6 +46,8 @@ export interface ShiftOptions {
   readonly store: CheckpointStore;
   readonly makePorts: (issue: SonarIssue) => IssuePorts;
   readonly log: ShiftLog;
+  /** The Scout agent's risk review. Optional: when absent, the first deterministic candidate is picked. */
+  readonly reviewCandidates?: ScoutReviewer;
 }
 
 export interface IssueOutcome {
@@ -65,6 +70,9 @@ export interface ShiftSummary {
 
 /** The longest a wait goes without checking whether a heartbeat is due. */
 const CHECK_MS = 60_000;
+
+/** Most candidates the Scout rates in one scan, in severity order. */
+const SCOUT_REVIEW_BATCH = 5;
 
 /**
  * The night's loop, from shift start to deadline. Each pick re-scans Sonar and re-reads the ledger; starts are paced;
@@ -137,14 +145,47 @@ export async function runShift(options: ShiftOptions): Promise<ShiftSummary> {
     }
     const issues = await options.scan();
     const skip = new Set([...(await options.attempted()), ...crashedThisRun]);
-    const scout = scoutCandidates(issues, options.rules, 1, skip);
+    // The cap limits starts, checked above, so the whole deterministic queue is ranked here.
+    const scout = scoutCandidates(issues, options.rules, Number.MAX_SAFE_INTEGER, skip);
     skipped = scout.skipped;
     await log.event("scan", { open: issues.length, picked: scout.selected.length, skipped: scout.skipped.length });
-    const [next] = scout.selected;
+    const next = await chooseNext(scout.selected);
     if (next === undefined) {
       await log.event("watch", { message: "watch: no new safe issues" });
     }
     return next;
+  };
+
+  /**
+   * The first candidate the Scout keeps. The Scout can drop an issue but never add one; a dropped issue is logged.
+   * The handoff line names the issue the Fixer receives and the Scout's rating for it.
+   */
+  const chooseNext = async (eligible: readonly SonarIssue[]): Promise<SonarIssue | undefined> => {
+    if (options.reviewCandidates === undefined || eligible.length === 0) {
+      return eligible[0];
+    }
+    const batch = eligible.slice(0, SCOUT_REVIEW_BATCH);
+    const review = await options.reviewCandidates(batch);
+    const ratings = new Map(review.ratings.map((rating) => [rating.key, rating]));
+    for (const issue of batch) {
+      const rating = ratings.get(issue.key);
+      if (rating !== undefined && !rating.keep) {
+        await log.event("scout.dropped", { issue: issue.key, risk: rating.risk, reason: rating.reason, message: `scout dropped issue=${issue.key} reason=${rating.reason}` });
+        continue;
+      }
+      const risk = rating?.risk ?? "medium";
+      const reason = rating?.reason ?? "no rating";
+      await log.event("handoff", {
+        from: "scout",
+        to: "fixer",
+        issue: issue.key,
+        risk,
+        reason,
+        message: `handoff scout->fixer issue=${issue.key} risk=${risk} reason=${reason}`,
+      });
+      return issue;
+    }
+    return undefined;
   };
 
   await log.event("shift.loop", { deadline: new Date(options.deadlineMs).toISOString() });
@@ -159,6 +200,9 @@ export async function runShift(options: ShiftOptions): Promise<ShiftSummary> {
     }
     const issue = await pickNext();
     if (issue === undefined) {
+      if (options.stopWhenIdle === true) {
+        break;
+      }
       await waitUntil(Math.min(now() + options.watchMs, options.deadlineMs));
       continue;
     }

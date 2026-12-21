@@ -131,6 +131,33 @@ describe("runShift", () => {
     expect(summary.stoppedAtDeadline).toBe(true);
   });
 
+  it("lets the Scout drop a candidate: nothing starts and the drop is logged", async () => {
+    const world = createFixtureWorld();
+    const clock = fakeClock();
+    const rec = recordingLog(clock.now);
+    await runShift(baseOptions(world, clock, rec.log, {
+      deadlineMs: 60 * MIN,
+      reviewCandidates: (candidates) =>
+        Promise.resolve({ ratings: candidates.map((issue) => ({ key: issue.key, risk: "high" as const, reason: "shared state", keep: false })) }),
+    }));
+    expect(world.state.prs).toHaveLength(0);
+    expect(messages(rec.entries)).toContain("scout dropped issue=FIX-1 reason=shared state");
+    expect(kinds(rec.entries)).not.toContain("handoff");
+  });
+
+  it("logs the Scout's hand-off to the Fixer with its risk and reason", async () => {
+    const world = createFixtureWorld();
+    const clock = fakeClock();
+    const rec = recordingLog(clock.now);
+    await runShift(baseOptions(world, clock, rec.log, {
+      deadlineMs: 60 * MIN,
+      reviewCandidates: (candidates) =>
+        Promise.resolve({ ratings: candidates.map((issue) => ({ key: issue.key, risk: "low" as const, reason: "unused assignment", keep: true })) }),
+    }));
+    expect(messages(rec.entries)).toContain("handoff scout->fixer issue=FIX-1 risk=low reason=unused assignment");
+    expect(world.state.prs[0]?.state).toBe("MERGED");
+  });
+
   it("re-scans before a pick and never re-picks an issue the ledger holds", async () => {
     const world = createFixtureWorld();
     const clock = fakeClock();

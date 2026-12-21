@@ -3,6 +3,8 @@ import { CheckpointStore } from "./checkpoint-store.js";
 import { type CrewConfig, loadConfig, missingLiveSettings, missingSonarSettings } from "./config.js";
 import { createFixtureWorld, fixtureIssues, fixturePorts } from "./fixture.js";
 import { parseCrashPoint } from "./crash-point.js";
+import { agentProvider, FAKE_AGENT_MODEL } from "./agents/model.js";
+import { createScoutReviewer, fixtureScoutReply } from "./agents/scout-agent.js";
 import { createLiveWorld, createSonarReader } from "./live.js";
 import { attemptedKeys, LEDGER_PATH, readLedger, recordAttempt, retryableKeys } from "./ledger.js";
 import { PERMISSION_FAIL } from "./tirion.js";
@@ -157,6 +159,7 @@ async function runLive(input: LiveInput): Promise<number> {
     store,
     makePorts: world.makePorts,
     log: logger,
+    reviewCandidates: createScoutReviewer(agentProvider(config.crewModel, fixtureScoutReply)),
   });
   const after = await world.sonar.searchOpenIssues(world.projectKey);
   await logger.event("sonar.open", { phase: "after", count: after.length });
@@ -243,7 +246,9 @@ async function main(): Promise<number> {
     spendCapUsd: config.maxSpendUsd,
     spentBeforeUsd: 0,
     spendOf: () => Promise.resolve(undefined),
-    paceMs: config.paceMinutes * 60_000,
+    // The fixture is offline: pacing exists to spread live API spend, so it waits for nothing and ends when idle.
+    paceMs: 0,
+    stopWhenIdle: true,
     watchMs: WATCH_MS,
     heartbeatMs: HEARTBEAT_MS,
     deadlineMs: window.deadlineMs,
@@ -253,6 +258,8 @@ async function main(): Promise<number> {
     store,
     makePorts: fixturePorts(world, { dryRun: args.dryRun, log: logger, stepDelayMs }),
     log: logger,
+    // Fixture runs never reach a model API: the Scout is the scripted fake.
+    reviewCandidates: createScoutReviewer(agentProvider(FAKE_AGENT_MODEL, fixtureScoutReply)),
   } satisfies ShiftOptions);
   await finishShift(logger, runDir, summary);
   console.log(JSON.stringify(summary, null, 2));
