@@ -113,6 +113,17 @@ describe("startFreshBranch", () => {
     ]);
   });
 
+  it("deletes an empty branch that exists only on origin, without a local delete", async () => {
+    const fake = fakeFresh({ remote: "old" });
+    expect(await startFreshBranch(fake.git, "origin", "nightshift/AX1", "main")).toBe("deleted");
+    expect(fake.calls).toEqual([
+      "fetch origin main",
+      "fetch origin nightshift/AX1",
+      "sync origin main",
+      "delete-remote origin nightshift/AX1",
+    ]);
+  });
+
   it("keeps a local branch that has a commit ahead of base", async () => {
     const fake = fakeFresh({ local: true, localAhead: 1 });
     expect(await startFreshBranch(fake.git, "origin", "nightshift/AX1", "main")).toBe("kept");
