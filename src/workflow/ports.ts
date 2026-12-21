@@ -220,6 +220,10 @@ export function createIssuePorts(deps: PortDeps): IssuePorts {
     },
     push: async () => ({ push: await ensurePushed(deps.git, deps.remote, branch) }),
     open_pr: async () => {
+      // GitHub refuses a PR with no commits between base and head, so the guard fails here with a clear reason.
+      if ((await deps.git.commitsAhead(`${deps.remote}/${deps.base}`, branch)) === 0) {
+        throw new Error(`branch ${branch} has no commits ahead of ${deps.remote}/${deps.base}; no pull request opened`);
+      }
       const probe = await ensurePr(deps.gh, {
         head: branch,
         base: deps.base,

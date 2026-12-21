@@ -27,7 +27,7 @@ const issue: SonarIssue = {
 };
 
 interface Fakes {
-  readonly git: { numstat: string; worktree: string; untracked: string[]; local: boolean; calls: string[] };
+  readonly git: { numstat: string; worktree: string; untracked: string[]; local: boolean; ahead: number; calls: string[] };
   readonly gh: { calls: string[]; prs: PullRequest[] };
   readonly sonarStatuses: string[];
   tirionStarts: number;
@@ -48,6 +48,7 @@ function buildDeps(fakes: Fakes, overrides: Partial<PortDeps> = {}): PortDeps {
       return Promise.resolve();
     },
     numstat: () => Promise.resolve(fakes.git.numstat),
+    commitsAhead: () => Promise.resolve(fakes.git.ahead),
     worktreeNumstat: () => Promise.resolve(fakes.git.worktree),
     untrackedFiles: () => Promise.resolve(fakes.git.untracked),
     commitPath: (path: string) => {
@@ -111,7 +112,7 @@ function buildDeps(fakes: Fakes, overrides: Partial<PortDeps> = {}): PortDeps {
 
 function freshFakes(overrides: Partial<Fakes["git"]> = {}, prs: PullRequest[] = [], statuses: string[] = ["OK"]): Fakes {
   return {
-    git: { numstat: "", worktree: "1\t1\tsrc/app.ts\n", untracked: [], local: false, calls: [], ...overrides },
+    git: { numstat: "", worktree: "1\t1\tsrc/app.ts\n", untracked: [], local: false, ahead: 1, calls: [], ...overrides },
     gh: { calls: [], prs },
     sonarStatuses: [...statuses],
     tirionStarts: 0,
@@ -186,6 +187,14 @@ describe("createIssuePorts through the workflow", () => {
     const fakes = freshFakes({ numstat: "1\t1\tsrc/app.ts\n2\t0\tsrc/other.ts\n" });
     await expect(createIssuePorts(buildDeps(fakes)).fix({})).rejects.toThrow("diff gate rejected the change");
     expect(fakes.tirionStarts).toBe(0);
+  });
+
+  it("refuses to open a PR when the branch has no commit ahead of base, without calling gh", async () => {
+    const fakes = freshFakes({ ahead: 0 });
+    const result = await runIssueWorkflow({ issueKey: "AX1", ports: createIssuePorts(buildDeps(fakes)), store });
+    expect(result.status).toBe("failed");
+    expect(result.error).toContain("has no commits ahead of origin/main");
+    expect(fakes.gh.calls).toEqual([]);
   });
 
   it("keeps polling while Sonar has no analysis for the PR yet (404), then merges on OK", async () => {
