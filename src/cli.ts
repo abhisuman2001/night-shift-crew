@@ -4,7 +4,7 @@ import { type CrewConfig, loadConfig, missingLiveSettings, missingSonarSettings 
 import { createFixtureWorld, fixtureIssues, fixturePorts } from "./fixture.js";
 import { parseCrashPoint } from "./crash-point.js";
 import { createLiveWorld, createSonarReader } from "./live.js";
-import { attemptedKeys, LEDGER_PATH, readLedger, recordAttempt } from "./ledger.js";
+import { attemptedKeys, LEDGER_PATH, readLedger, recordAttempt, retryableKeys } from "./ledger.js";
 import { PERMISSION_FAIL } from "./tirion.js";
 import { RunLogger } from "./logger.js";
 import { loadSafeRules } from "./rules.js";
@@ -122,6 +122,7 @@ async function runLive(input: LiveInput): Promise<number> {
   const summary: ShiftSummary = await runShift({
     scan: () => world.sonar.searchOpenIssues(world.projectKey),
     attempted: async () => attemptedKeys(await readLedger(LEDGER_PATH)),
+    retryable: async () => retryableKeys(await readLedger(LEDGER_PATH)),
     recordOutcome: async (outcome) => {
       // A crashed issue stays out of the ledger so the next start resumes it; every other outcome is final.
       if (outcome.status !== "crashed") {

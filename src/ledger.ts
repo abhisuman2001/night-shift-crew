@@ -40,6 +40,11 @@ export async function readLedger(path: string): Promise<Ledger> {
   }
 }
 
+/** The issue keys whose entry may be retried now. A retry starts clean, so the run treats it as a fresh attempt. */
+export function retryableKeys(ledger: Ledger): Set<string> {
+  return new Set(Object.entries(ledger).filter(([, entry]) => isRetryable(entry)).map(([key]) => key));
+}
+
 /** The issue keys the ledger already holds, in the form Scout's filter takes. */
 export function attemptedKeys(ledger: Ledger): Set<string> {
   return new Set(Object.entries(ledger).filter(([, entry]) => !isRetryable(entry)).map(([key]) => key));

@@ -49,6 +49,19 @@ function buildDeps(fakes: Fakes, overrides: Partial<PortDeps> = {}): PortDeps {
     },
     numstat: () => Promise.resolve(fakes.git.numstat),
     commitsAhead: () => Promise.resolve(fakes.git.ahead),
+    fetch: () => Promise.resolve(),
+    syncTo: () => {
+      fakes.git.calls.push("sync");
+      return Promise.resolve();
+    },
+    deleteBranch: (b: string) => {
+      fakes.git.calls.push(`delete-local ${b}`);
+      return Promise.resolve();
+    },
+    deleteRemoteBranch: (_remote: string, b: string) => {
+      fakes.git.calls.push(`delete-remote ${b}`);
+      return Promise.resolve();
+    },
     worktreeNumstat: () => Promise.resolve(fakes.git.worktree),
     untrackedFiles: () => Promise.resolve(fakes.git.untracked),
     commitPath: (path: string) => {
@@ -195,6 +208,26 @@ describe("createIssuePorts through the workflow", () => {
     expect(result.status).toBe("failed");
     expect(result.error).toContain("has no commits ahead of origin/main");
     expect(fakes.gh.calls).toEqual([]);
+  });
+
+  it("a retry deletes an old branch with no commit ahead, then cuts a fresh one", async () => {
+    const fakes = freshFakes({ local: true, ahead: 0 });
+    const result = await createIssuePorts(buildDeps(fakes)).branch({ retry: true });
+    expect(result["freshAction"]).toBe("deleted");
+    expect(fakes.git.calls).toEqual(["sync", "delete-local nightshift/AX1"]);
+  });
+
+  it("a retry keeps an old branch that has a commit ahead", async () => {
+    const fakes = freshFakes({ local: true, ahead: 1 });
+    const result = await createIssuePorts(buildDeps(fakes)).branch({ retry: true });
+    expect(result["freshAction"]).toBe("kept");
+    expect(fakes.git.calls.some((c) => c.startsWith("delete"))).toBe(false);
+  });
+
+  it("a first attempt never deletes the branch", async () => {
+    const fakes = freshFakes({ local: true, ahead: 0 });
+    await createIssuePorts(buildDeps(fakes)).branch({});
+    expect(fakes.git.calls.some((c) => c.startsWith("delete") || c === "sync")).toBe(false);
   });
 
   it("keeps polling while Sonar has no analysis for the PR yet (404), then merges on OK", async () => {

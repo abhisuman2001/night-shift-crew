@@ -4,7 +4,7 @@ import type { GitHubClient } from "../clients/github.js";
 import { checkDiffGate, type NumstatEntry, parseNumstat } from "../diff-gate.js";
 import { SonarError } from "../clients/sonar.js";
 import type { LogFields } from "../logger.js";
-import { ensureBranch, ensureClosed, ensureMerged, ensurePr, ensurePushed } from "../probes.js";
+import { ensureBranch, ensureClosed, ensureMerged, ensurePr, ensurePushed, startFreshBranch } from "../probes.js";
 import type { SleepFn } from "../retry.js";
 import type { SafeRules } from "../rules.js";
 import type { SonarIssue } from "../scout.js";
@@ -210,7 +210,11 @@ export function createIssuePorts(deps: PortDeps): IssuePorts {
   const key = deps.issue.key;
   const branch = branchNameFor(key);
   const steps: Record<StepName, StepPort> = {
-    branch: async () => ({ branch, branchAction: await ensureBranch(deps.git, deps.remote, branch, deps.base) }),
+    branch: async (state) => {
+      // A retry starts clean: the old branch goes unless it holds a commit, and the branch is cut from the current base.
+      const freshAction = state["retry"] === true ? await startFreshBranch(deps.git, deps.remote, branch, deps.base) : "none";
+      return { branch, freshAction, branchAction: await ensureBranch(deps.git, deps.remote, branch, deps.base) };
+    },
     fix: async () => fixStep(deps),
     checks: async () => {
       for (const command of deps.checkCommands) {

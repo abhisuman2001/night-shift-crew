@@ -13,6 +13,8 @@ export interface ShiftOptions {
   readonly scan: () => Promise<readonly SonarIssue[]>;
   /** The ledger's keys, re-read before every pick so nothing is picked twice. */
   readonly attempted: () => Promise<ReadonlySet<string>>;
+  /** Issue keys whose ledger entry allows a clean retry. Optional: when absent, no issue is a retry. */
+  readonly retryable?: () => Promise<ReadonlySet<string>>;
   /** Persists one outcome the moment its issue finishes. */
   readonly recordOutcome: (outcome: IssueOutcome) => Promise<void>;
   readonly rules: SafeRules;
@@ -190,10 +192,12 @@ export async function runShift(options: ShiftOptions): Promise<ShiftSummary> {
 
 async function runOne(options: ShiftOptions, issue: SonarIssue): Promise<IssueOutcome> {
   try {
+    const retry = (await options.retryable?.())?.has(issue.key) === true;
     const result = await runIssueWorkflow({
       issueKey: issue.key,
       ports: options.makePorts(issue),
       store: options.store,
+      retry,
       onResume: (step) => options.log.event("issue.resumed", { issue: issue.key, step }),
     });
     return { key: issue.key, status: result.status, terminal: result.terminal, error: result.error, resumed: result.resumed };

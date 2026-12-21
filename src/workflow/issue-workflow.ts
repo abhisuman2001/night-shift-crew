@@ -89,6 +89,8 @@ export interface RunIssueOptions {
   readonly store: CheckpointStore;
   /** Called before a saved, unfinished checkpoint is resumed, with the last step it completed. */
   readonly onResume?: (step: StepName) => Promise<void>;
+  /** A retry discards the saved checkpoint and the branch step starts the issue's branch fresh. */
+  readonly retry?: boolean;
 }
 
 /**
@@ -108,7 +110,10 @@ export async function runIssueWorkflow(options: RunIssueOptions): Promise<IssueR
     durability: "sync",
     onCheckpoint: (checkpoint) => options.store.save(options.issueKey, checkpoint),
   });
-  const input = { input: { issue: options.issueKey, fixAttempts: 0 } };
+  if (options.retry === true) {
+    await options.store.remove(options.issueKey);
+  }
+  const input = { input: { issue: options.issueKey, fixAttempts: 0, retry: options.retry === true } };
   const saved = await options.store.load(options.issueKey);
   if (saved?.phase === "finished") {
     return { status: "already-finished", resumed: true, terminal: undefined, error: undefined };
