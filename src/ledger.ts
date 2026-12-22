@@ -1,5 +1,6 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { NETWORK_REASON } from "./clients/network.js";
 import { PERMISSION_FAIL } from "./tirion.js";
 
 /** Where the attempted ledger lives. It spans nights, so it sits above the per-date run folders. */
@@ -21,9 +22,16 @@ export interface LedgerEntry {
 /** A permission_fail issue may be attempted this many times in all, then it stays in the ledger for good. */
 export const PERMISSION_FAIL_ATTEMPTS = 2;
 
-/** True when the entry is a permission_fail that still has an attempt left. */
+/** A network failure may be attempted this many times in all, then it stays in the ledger for good. */
+export const NETWORK_ATTEMPTS = 3;
+
+/** True when the entry is a permission_fail or network failure that still has an attempt left. */
 export function isRetryable(entry: LedgerEntry): boolean {
-  return entry.reason === PERMISSION_FAIL && (entry.attempts ?? 1) < PERMISSION_FAIL_ATTEMPTS;
+  const attempts = entry.attempts ?? 1;
+  if (entry.reason === NETWORK_REASON) {
+    return attempts < NETWORK_ATTEMPTS;
+  }
+  return entry.reason === PERMISSION_FAIL && attempts < PERMISSION_FAIL_ATTEMPTS;
 }
 
 export type Ledger = Readonly<Record<string, LedgerEntry>>;

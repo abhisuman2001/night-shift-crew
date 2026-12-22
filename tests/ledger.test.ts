@@ -39,6 +39,18 @@ describe("attempted ledger", () => {
     expect(retryableKeys(await readLedger(path))).toEqual(new Set());
   });
 
+  it("keeps a network failure retryable for three attempts, then closes it", async () => {
+    const path = join(dir, "runs", "attempted.json");
+    const entry = { status: "failed", terminal: undefined, at: "t", reason: "network" };
+    await recordAttempt(path, "AX7", entry);
+    await recordAttempt(path, "AX7", entry);
+    expect(retryableKeys(await readLedger(path))).toEqual(new Set(["AX7"]));
+    expect(attemptedKeys(await readLedger(path))).toEqual(new Set());
+    await recordAttempt(path, "AX7", entry);
+    expect(retryableKeys(await readLedger(path))).toEqual(new Set());
+    expect(attemptedKeys(await readLedger(path))).toEqual(new Set(["AX7"]));
+  });
+
   it("keeps any other failure permanently attempted", async () => {
     const path = join(dir, "runs", "attempted.json");
     await recordAttempt(path, "AX4", { status: "failed", terminal: undefined, at: "t" });

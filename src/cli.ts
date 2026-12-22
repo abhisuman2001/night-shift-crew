@@ -18,6 +18,18 @@ import { loadShiftWindow, type ShiftWindow } from "./shift-window.js";
 import { awaitMainAnalysis } from "./analysis-wait.js";
 import { tirionSpendUsd } from "./spend.js";
 import { pointTo, resolveShiftRun } from "./shift-session.js";
+import { isTransientNetworkError, NETWORK_REASON } from "./clients/network.js";
+
+/** The ledger reason for a failed issue: permission_fail or network when the error says so, otherwise none. */
+function failureReason(error: string | undefined): string | undefined {
+  if (error === undefined) {
+    return undefined;
+  }
+  if (error.includes(PERMISSION_FAIL)) {
+    return PERMISSION_FAIL;
+  }
+  return isTransientNetworkError(error) ? NETWORK_REASON : undefined;
+}
 
 interface Args {
   readonly fixture: boolean;
@@ -133,7 +145,7 @@ async function runLive(input: LiveInput): Promise<number> {
           terminal: outcome.terminal,
           at: new Date().toISOString(),
           costUsd: outcome.costUsd,
-          reason: outcome.error?.includes(PERMISSION_FAIL) === true ? PERMISSION_FAIL : undefined,
+          reason: failureReason(outcome.error),
         });
       }
     },

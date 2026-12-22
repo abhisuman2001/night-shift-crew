@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { CommandSubagentRunner, FileSubagentSessionStore, SubagentSupervisor } from "@future-agi/omega-core";
 import { runProcess } from "./clients/exec.js";
+import { withNetworkRetry } from "./clients/network.js";
 import { GitClient, type GitIdentity } from "./clients/git.js";
 import { GitHubClient } from "./clients/github.js";
 import { type HttpResponse, SonarClient } from "./clients/sonar.js";
@@ -15,6 +16,9 @@ import { applyTirionPermissions, tirionHome } from "./tirion-permissions.js";
 import { agentProvider } from "./agents/model.js";
 import { createGatekeeper, fixtureGatekeeperReply } from "./agents/gatekeeper-agent.js";
 import { branchNameFor, createIssuePorts } from "./workflow/ports.js";
+
+/** git and gh calls retry transient network failures with backoff; checks run plain. */
+const runNetwork = withNetworkRetry(runProcess);
 
 /** The crew's own clone of the target. Never the user's checkout. */
 export const CLONE_DIR = join("work", "target");
@@ -80,7 +84,7 @@ async function ensureClone(repo: string, clone: string): Promise<void> {
   if (existsSync(join(clone, ".git"))) {
     return;
   }
-  const result = await runProcess("gh", ["repo", "clone", repo, clone], process.cwd());
+  const result = await runNetwork("gh", ["repo", "clone", repo, clone], process.cwd());
   if (result.code !== 0) {
     throw new Error(`gh repo clone ${repo} failed: ${tail(result.stderr)}`);
   }
@@ -109,8 +113,8 @@ export function createLiveWorld(options: LiveWorldOptions): LiveWorld {
   const repo = config.targetRepo;
   const clone = resolve(CLONE_DIR);
   const sonar = new SonarClient({ baseUrl: config.sonarUrl, token: config.sonarToken, http: httpFetch });
-  const git = new GitClient(runProcess, clone, GIT_IDENTITY);
-  const gh = new GitHubClient(runProcess, repo, clone);
+  const git = new GitClient(runNetwork, clone, GIT_IDENTITY);
+  const gh = new GitHubClient(runNetwork, repo, clone);
   const supervisor = new SubagentSupervisor({
     supervisorId: SUPERVISOR_ID,
     runner: new CommandSubagentRunner(),
