@@ -2,19 +2,27 @@
 <html lang="en"><head><meta charset="utf-8"><title>Night shift report 2026-12-21T1513Z</title></head>
 <body>
 <h1>Night shift report 2026-12-21T1513Z</h1>
-<p>Selected not recorded, fixed 11, failed 1, crashed 0, resumed 2, skipped not recorded.</p>
+<p>11 fixes merged · 1 failed · 2 crashes survived · 1 thing needs you</p>
+<p>Sonar open issues 66 → 51 · Tirion cost tonight $0.0329 (measured)</p>
+<p>Issues ran 15:13Z to 19:53Z (4h 40m)</p>
+<h2>What went wrong</h2>
+<ul><li>AaKMyGAfzAHrD9iMiHDn stalled for 24m: only heartbeats from 15:14:33Z to 15:38:16Z</li><li>the shift stalled for 21m: only heartbeats from 15:42:14Z to 16:03:26Z</li><li>AaKMyGAlzAHrD9iMiHDq stalled for 20m: only heartbeats from 16:05:42Z to 16:25:47Z</li><li>the shift stalled for 21m: only heartbeats from 16:32:17Z to 16:53:41Z</li><li>the shift stalled for 22m: only heartbeats from 16:56:50Z to 17:18:48Z</li><li>a process stopped at 17:19:09Z without logging shift.ended</li><li>the shift stalled for 22m: only heartbeats from 17:22:51Z to 17:44:56Z</li><li>a process stopped at 17:45:28Z without logging shift.ended</li><li>the shift stalled for 23m: only heartbeats from 17:48:19Z to 18:10:51Z</li><li>AaKMyGAxzAHrD9iMiHD0 stalled for 20m: only heartbeats from 18:12:50Z to 18:33:03Z</li><li>AaKMyGBAzAHrD9iMiHEE stalled for 20m: only heartbeats from 18:37:56Z to 18:57:59Z</li><li>the shift stalled for 22m: only heartbeats from 19:04:02Z to 19:26:09Z</li><li>the shift stalled for 22m: only heartbeats from 19:29:08Z to 19:51:14Z</li><li>AaKMyGBGzAHrD9iMiHEJ stalled for 20m: only heartbeats from 19:53:04Z to 20:13:31Z</li><li>the shift stalled for 30m: only heartbeats from 20:16:20Z to 20:46:20Z</li><li>the shift stalled for 30m: only heartbeats from 20:46:20Z to 21:16:20Z</li><li>the shift stalled for 30m: only heartbeats from 21:16:20Z to 21:46:20Z</li><li>the shift stalled for 27m: only heartbeats from 21:46:20Z to 22:13:01Z</li></ul>
 <h2>Failed</h2>
-<ul><li>AaKMyGAfzAHrD9iMiHDn: open_pr: gh pr list --head nightshift/AaKMyGAfzAHrD9iMiHDn --state all --json number,state,url --repo abhisuman2001/Civic_Track exited 1: Post &quot;https://api.github.com/graphql&quot;: net/http: TLS handshake timeout</li></ul>
+<ul><li>AaKMyGAfzAHrD9iMiHDn failed while opening the pull request: GitHub didn't answer in time (TLS handshake timeout)<details><summary>raw error</summary><pre>gh pr list --head nightshift/AaKMyGAfzAHrD9iMiHDn --state all --json number,state,url --repo abhisuman2001/Civic_Track exited 1: Post &quot;https://api.github.com/graphql&quot;: net/http: TLS handshake timeout</pre></details></li></ul>
 <h2>Fixed (draft PR or merged)</h2>
-<ul><li>AaKMyGAfzAHrD9iMiHDo: merged</li><li>AaKMyGAlzAHrD9iMiHDq: merged</li><li>AaKMyGAlzAHrD9iMiHDr: merged</li><li>AaKMyGAlzAHrD9iMiHDs: merged</li><li>AaKMyGAmzAHrD9iMiHDt: merged</li><li>AaKMyGArzAHrD9iMiHDw: merged</li><li>AaKMyGAxzAHrD9iMiHD0: merged</li><li>AaKMyGBAzAHrD9iMiHEE: merged</li><li>AaKMyGBDzAHrD9iMiHEG: merged</li><li>AaKMyGBEzAHrD9iMiHEH: merged</li><li>AaKMyGBGzAHrD9iMiHEJ: merged</li></ul>
-<h2>Crashes and resumes</h2>
-<p>none</p>
-<ul><li>AaKMyGAmzAHrD9iMiHDt: resumed at fix</li><li>AaKMyGArzAHrD9iMiHDw: resumed at fix</li></ul>
+<ul><li>AaKMyGAfzAHrD9iMiHDo merged · $0.0031</li><li>AaKMyGAlzAHrD9iMiHDq merged · $0.0030</li><li>AaKMyGAlzAHrD9iMiHDr merged · $0.0027</li><li>AaKMyGAlzAHrD9iMiHDs merged · $0.0037</li><li>AaKMyGAmzAHrD9iMiHDt merged · $0.0030</li><li>AaKMyGArzAHrD9iMiHDw merged · $0.0033</li><li>AaKMyGAxzAHrD9iMiHD0 merged · $0.0032</li><li>AaKMyGBAzAHrD9iMiHEE merged · $0.0027</li><li>AaKMyGBDzAHrD9iMiHEG merged · $0.0027</li><li>AaKMyGBEzAHrD9iMiHEH merged · $0.0028</li><li>AaKMyGBGzAHrD9iMiHEJ merged · $0.0027</li></ul>
+<h2>Crashes and restarts</h2>
+<ul><li>restarted at 17:19:49Z; the process before it stopped at 17:19:09Z without shift.ended; AaKMyGAmzAHrD9iMiHDt resumed at the Tirion fix, outcome: merged</li><li>restarted at 17:45:45Z; the process before it stopped at 17:45:28Z without shift.ended; AaKMyGArzAHrD9iMiHDw resumed at the Tirion fix, outcome: merged</li></ul>
+<h2>Resumes</h2>
+<ul><li>AaKMyGAmzAHrD9iMiHDt resumed at the Tirion fix</li><li>AaKMyGArzAHrD9iMiHDw resumed at the Tirion fix</li></ul>
 <h2>Sonar open issues</h2>
-<p>before: 60, after: 51</p>
+<p>before: 66, after: 51</p>
+<h2>Scans and the nightly cap</h2>
+<p>scans: 14; stopped picking new work at 19:51Z because the nightly cap of 12 was reached; the shift stayed open to its deadline at 22:13Z</p>
 <h2>Tirion runs and cost</h2>
-<p>not recorded in run.jsonl</p>
+<p>Tirion cost tonight $0.0329 (measured)</p>
 <h2>Needs you</h2>
-<ul><li>AaKMyGAfzAHrD9iMiHDp jssecurity:S3649 server/src/simple-server.js:400 (BLOCKER VULNERABILITY): security issue, reported only</li><li>AaKMyGAfzAHrD9iMiHDp jssecurity:S3649 server/src/simple-server.js:400 (BLOCKER VULNERABILITY): security issue, reported only</li><li>AaKMyGAfzAHrD9iMiHDp jssecurity:S3649 server/src/simple-server.js:400 (BLOCKER VULNERABILITY): security issue, reported only</li></ul>
+<ul><li>AaKMyGAfzAHrD9iMiHDp jssecurity:S3649 server/src/simple-server.js:400 (BLOCKER VULNERABILITY): security issue, reported only (×3)</li></ul>
+
 
 </body></html>

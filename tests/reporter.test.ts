@@ -1,56 +1,81 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { buildReport, parseRunLog, renderHtml, renderMarkdown } from "../src/reporter.js";
+import { readCosts } from "../src/report-events.js";
 
-const lines = [
-  { ts: "t1", kind: "shift.selected", count: 3, skipped: 7 },
-  { ts: "t2", kind: "sonar.open", phase: "before", count: 12 },
-  { ts: "t3", kind: "needs_you", text: "AX9 jssecurity:S3649 server/a.js:4 (BLOCKER VULNERABILITY): security issue, reported only" },
-  { ts: "t4", kind: "issue.started", issue: "AX1" },
-  { ts: "t5", kind: "issue.resumed", issue: "AX1", step: "branch" },
-  { ts: "t6", kind: "step.failed", issue: "AX2", step: "checks", error: "npx tsc exited 2" },
-  { ts: "t7", kind: "issue.finished", issue: "AX1", status: "succeeded", terminal: "draft-opened", resumed: true },
-  { ts: "t8", kind: "issue.finished", issue: "AX2", status: "failed", terminal: "checks-failed", resumed: false },
-  { ts: "t9", kind: "issue.finished", issue: "AX3", status: "crashed", terminal: null, resumed: false },
-  { ts: "t10", kind: "sonar.open", phase: "after", count: 10 },
-];
+const fixture = (name: string): string => readFileSync(fileURLToPath(new URL(`./fixtures/reporter/${name}`, import.meta.url)), "utf8");
+const shift1 = parseRunLog(fixture("shift-1/run.jsonl")).events;
+const shift2 = parseRunLog(fixture("shift-2/run.jsonl")).events;
+const costs = await readCosts(fileURLToPath(new URL("./fixtures/reporter/live-attempted.json", import.meta.url)));
 
 describe("Reporter", () => {
   it("parses run.jsonl and counts lines that are not events", () => {
-    const text = `${lines.map((line) => JSON.stringify(line)).join("\n")}\nnot json\n{"no":"kind"}\n`;
-    const parsed = parseRunLog(text);
-    expect(parsed.events).toHaveLength(lines.length);
+    const parsed = parseRunLog('{"ts":"t1","kind":"shift.started"}\nnot json\n{"no":"kind"}\n');
+    expect(parsed.events).toHaveLength(1);
     expect(parsed.malformedLines).toBe(2);
   });
 
-  it("builds the counts, failures with reasons, crashes, resumes and Sonar before/after", () => {
-    const data = buildReport(lines, "2026-05-14");
-    expect(data.selected).toBe(3);
-    expect(data.skipped).toBe(7);
-    expect(data.failed).toEqual([{ key: "AX2", detail: "checks: npx tsc exited 2" }]);
-    expect(data.fixed).toEqual([{ key: "AX1", detail: "draft-opened" }]);
-    expect(data.crashed).toEqual(["AX3"]);
-    expect(data.resumed).toEqual([{ key: "AX1", detail: "resumed at branch" }]);
-    expect(data.sonarBefore).toBe(12);
-    expect(data.sonarAfter).toBe(10);
+  it("shift 2: reports the merged fixes, the one failure with its plain reason, and two survived kills", () => {
+    const data = buildReport(shift2, "2026-12-21T1513Z", costs === undefined ? {} : { costs });
+    expect(data.summary).toEqual({ merged: 11, drafted: 0, failed: 1, crashes: 2, needsYou: 1 });
+    expect(data.failed).toHaveLength(1);
+    expect(data.failed[0]?.text).toContain("GitHub didn't answer in time (TLS handshake timeout)");
+    expect(data.failed[0]?.raw).toContain("TLS handshake timeout");
+    expect(data.restarts).toHaveLength(2);
+    expect(data.resumes.map((line) => line.text)).toEqual([
+      "AaKMyGAmzAHrD9iMiHDt resumed at the Tirion fix",
+      "AaKMyGArzAHrD9iMiHDw resumed at the Tirion fix",
+    ]);
+    expect(data.sonar).toEqual({ before: 66, after: 51 });
   });
 
-  it("puts failed first and marks missing numbers as not recorded", () => {
-    const markdown = renderMarkdown(buildReport([], "2026-05-14"));
-    expect(markdown.indexOf("## Failed")).toBeLessThan(markdown.indexOf("## Fixed"));
-    expect(markdown).toContain("Selected not recorded");
-    expect(markdown).toContain("- before: not recorded");
-    expect(markdown).toContain("## Tirion runs and cost\n- not recorded in run.jsonl");
-    expect(markdown).toContain("## Needs you\n- none");
+  it("shift 2: says the cap of 12 was reached and when new work stopped, and never says no crashes", () => {
+    const data = buildReport(shift2, "2026-12-21T1513Z");
+    expect(data.cap.reached).toBe(true);
+    expect(data.cap.started).toBe(12);
+    expect(data.cap.stoppedAt).toBe("2026-12-21T19:51:19.993Z");
+    const markdown = renderMarkdown(data);
+    expect(markdown).toContain("stopped picking new work at 19:51Z because the nightly cap of 12 was reached");
+    expect(markdown).not.toContain("no crashes");
+    expect(markdown).toContain("11 fixes merged · 1 failed · 2 crashes survived · 1 thing needs you");
   });
 
-  it("renders Needs you and failures in Markdown and escapes HTML", () => {
-    const data = buildReport(
-      [...lines, { ts: "t11", kind: "needs_you", text: "<script>x</script>" }] as never,
-      "2026-05-14",
-    );
-    expect(renderMarkdown(data)).toContain("- AX2: checks: npx tsc exited 2");
-    const html = renderHtml(data);
+  it("shift 1: finds the 2h 24m push stall, the unexpected stop, and the issue that never finished", () => {
+    const data = buildReport(shift1, "2026-12-21T0624Z");
+    const wrong = data.wentWrong.map((line) => line.text);
+    expect(wrong.some((text) => text.includes("AaKMyGAfzAHrD9iMiHDn at pushing the branch stalled for 2h 24m"))).toBe(true);
+    expect(wrong.some((text) => text.includes("a process stopped at 11:45:54Z without logging shift.ended"))).toBe(true);
+    expect(wrong.some((text) => text.includes("AaKMyGAfzAHrD9iMiHDn started pushing the branch at 09:21:29Z and never finished that step"))).toBe(true);
+    // First phase=before of the shift is 204 (06:34Z); the next one, 71 at 06:44Z, is a sharp drop the report does not explain.
+    expect(data.sonar.before).toBe(204);
+    expect(data.shiftEnded).toBe(true);
+    expect(renderMarkdown(data).indexOf("## What went wrong")).toBeLessThan(renderMarkdown(data).indexOf("## Failed"));
+  });
+
+  it("deduplicates repeated Needs-you lines with a count", () => {
+    const data = buildReport(shift2, "2026-12-21T1513Z");
+    expect(data.needsYou).toHaveLength(1);
+    expect(data.needsYou[0]?.count).toBe(3);
+    expect(renderMarkdown(data)).toContain("(×3)");
+  });
+
+  it("puts raw errors only in the HTML details and escapes every value", () => {
+    const data = buildReport(shift2, "2026-12-21T1513Z");
+    const markdown = renderMarkdown(data);
+    expect(markdown).not.toContain("raw error");
+    const html = renderHtml(buildReport([...shift2, { ts: "2026-12-21T23:00:00.000Z", kind: "needs_you", text: "<script>x</script>" }], "2026-12-21T1513Z"));
+    expect(html).toContain("<details><summary>raw error</summary>");
     expect(html).not.toContain("<script>");
     expect(html).toContain("&lt;script&gt;x&lt;/script&gt;");
+  });
+
+  it("reports the cost from the ledger for this shift's issues, and says so when there is no ledger", () => {
+    const measured = buildReport(shift2, "2026-12-21T1513Z", costs === undefined ? {} : { costs });
+    if (costs !== undefined) {
+      expect(measured.cost?.measured).toBeGreaterThan(0);
+      expect(renderMarkdown(measured)).toContain("Tirion cost tonight $");
+    }
+    expect(renderMarkdown(buildReport(shift2, "2026-12-21T1513Z"))).toContain("not measured: the ledger was not found");
   });
 });
