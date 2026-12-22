@@ -3,8 +3,11 @@ import { readFile } from "node:fs/promises";
 /** One run.jsonl line: a timestamp and a kind, plus the fields RunLogger wrote beside them. */
 export type RunEvent = { readonly ts: string; readonly kind: string } & Readonly<Record<string, unknown>>;
 
-/** Silence longer than this, with only heartbeats in it, is a stall. */
+/** A step that starts and never finishes, with only heartbeats for longer than this, is a stall. */
 export const STALL_MS = 20 * 60_000;
+
+/** A process that stops without shift.ended and a new process starts within this long was killed and resumed. */
+export const RESTART_WINDOW_MS = 30 * 60_000;
 
 /** One process run: from process.started to the next process.started, or to the end of the log. */
 export interface Segment {

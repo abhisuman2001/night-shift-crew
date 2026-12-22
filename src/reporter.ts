@@ -5,6 +5,7 @@ import {
   clock,
   clockSeconds,
   ms,
+  RESTART_WINDOW_MS,
   num,
   parseRunLog,
   plainReason,
@@ -59,6 +60,7 @@ export interface ReportData {
     readonly deadline: string | undefined;
   };
   readonly active?: { readonly start: string; readonly end: string };
+  readonly shift?: { readonly start: string; readonly end: string };
   readonly cost?: { readonly usd: number; readonly measured: number; readonly issues: number };
   readonly needsYou: readonly Line[];
   readonly malformedLines: number;
@@ -102,22 +104,31 @@ function outcomeOf(finish: RunEvent | undefined): string {
   return status ?? "unknown";
 }
 
-/** Stalls: a non-heartbeat event followed only by heartbeats for longer than STALL_MS. */
+/**
+ * Stalls: a step that started and never finished in this process run, with only heartbeats for longer than STALL_MS.
+ * Planned pacing between issues has no open step, so it is never a stall.
+ */
 function stallsIn(segment: Segment): Entry[] {
   const found: Entry[] = [];
   const meaningful = segment.events.filter((event) => event.kind !== "heartbeat");
   for (let index = 0; index < meaningful.length; index += 1) {
     const current = meaningful[index];
-    if (current === undefined) {
+    if (current === undefined || current.kind !== "step.started") {
       continue;
     }
-    const next = meaningful[index + 1] ?? segment.events.at(-1) ?? current;
+    const issue = str(current, "issue");
+    const step = str(current, "step");
+    const later = meaningful.slice(index + 1);
+    const finished = later.some(
+      (event) => (event.kind === "step.finished" || event.kind === "step.failed") && str(event, "issue") === issue && str(event, "step") === step,
+    );
+    if (finished) {
+      continue;
+    }
+    const next = later[0] ?? segment.events.at(-1) ?? current;
     const gap = ms(next.ts) - ms(current.ts);
     if (gap > STALL_MS) {
-      const issue = str(current, "issue");
-      const step = str(current, "step");
-      const subject = issue === undefined ? "the shift" : `${issue}${step === undefined ? "" : ` at ${stepName(step)}`}`;
-      const text = `${subject} stalled for ${span(gap)}: only heartbeats from ${clockSeconds(current.ts)} to ${clockSeconds(next.ts)}`;
+      const text = `${issue ?? "an unnamed issue"} stalled for ${span(gap)} at ${stepName(step)}: never finished, only heartbeats from ${clockSeconds(current.ts)} to ${clockSeconds(next.ts)}`;
       found.push({ key: `stall|${current.ts}`, text });
     }
   }
@@ -162,15 +173,17 @@ export function buildReport(events: readonly RunEvent[], date: string, options: 
 
   // What went wrong comes first: stalls, unexpected process ends, unfinished issues, open steps.
   const wrong: Entry[] = [];
-  for (const segment of segments) {
+  segments.forEach((segment, index) => {
     wrong.push(...stallsIn(segment));
-    if (!segment.clean) {
+    const next = segments[index + 1];
+    const restarted = next !== undefined && ms(next.start) - ms(segment.end) <= RESTART_WINDOW_MS;
+    if (!segment.clean && !restarted) {
       wrong.push({
         key: `unclean|${segment.end}`,
-        text: `a process stopped at ${clockSeconds(segment.end)} without logging shift.ended`,
+        text: `a process stopped at ${clockSeconds(segment.end)} without logging shift.ended, and nothing restarted within 30 minutes`,
       });
     }
-  }
+  });
   for (const issue of issues) {
     const finish = lastFinish.get(issue);
     if (finish === undefined) {
@@ -223,12 +236,12 @@ export function buildReport(events: readonly RunEvent[], date: string, options: 
         : resumed
             .map((event) => {
               const issue = str(event, "issue") ?? "unknown issue";
-              return `${issue} resumed at ${stepName(str(event, "step"))}, outcome: ${outcomeOf(lastFinish.get(issue))}`;
+              return `${issue} resumed at ${stepName(str(event, "step"))}, issue ${outcomeOf(lastFinish.get(issue))}`;
             })
             .join("; ");
     restartEntries.push({
       key: `restart|${current.start}`,
-      text: `restarted at ${clockSeconds(current.start)}; the process before it stopped at ${clockSeconds(previous.end)} without shift.ended; ${resumedText}`,
+      text: `killed at ${clockSeconds(previous.end)} without shift.ended, restarted at ${clockSeconds(current.start)}; ${resumedText}`,
     });
   }
 
@@ -255,6 +268,7 @@ export function buildReport(events: readonly RunEvent[], date: string, options: 
 
   const deadlineEvent = events.filter((event) => event.kind === "shift.deadline").at(-1);
   const startedEvent = events.find((event) => event.kind === "shift.started");
+  const endedEvent = events.find((event) => event.kind === "shift.ended");
   const started = deadlineEvent === undefined ? issues.length : (num(deadlineEvent, "started") ?? issues.length);
   const capAt = issues.length >= cap ? firstStart.get(issues[cap - 1] ?? "") : undefined;
 
@@ -312,6 +326,7 @@ export function buildReport(events: readonly RunEvent[], date: string, options: 
       deadline: startedEvent === undefined ? undefined : str(startedEvent, "deadline"),
     },
     ...(active === undefined ? {} : { active }),
+    ...(startedEvent === undefined || endedEvent === undefined ? {} : { shift: { start: startedEvent.ts, end: endedEvent.ts } }),
     ...(cost === undefined ? {} : { cost }),
     needsYou,
     malformedLines: options.malformedLines ?? 0,
@@ -350,11 +365,15 @@ function summaryLines(data: ReportData): string[] {
     data.cost === undefined
       ? "Tirion cost tonight not measured (ledger missing)"
       : `Tirion cost tonight $${data.cost.usd.toFixed(4)} (measured)`;
-  const window =
+  const shift =
+    data.shift === undefined
+      ? "Shift length not recorded"
+      : `Shift ran ${clock(data.shift.start)} to ${clock(data.shift.end)} (${span(ms(data.shift.end) - ms(data.shift.start))})`;
+  const worked =
     data.active === undefined
-      ? "Active time not recorded"
-      : `Issues ran ${clock(data.active.start)} to ${clock(data.active.end)} (${span(ms(data.active.end) - ms(data.active.start))})`;
-  return [parts.join(" · "), `${sonar} · ${cost}`, window];
+      ? "active time not recorded"
+      : `issues worked ${clock(data.active.start)} to ${clock(data.active.end)} (${span(ms(data.active.end) - ms(data.active.start))} active)`;
+  return [parts.join(" · "), `${sonar} · ${cost}`, `${shift}; ${worked}`];
 }
 
 function capLine(data: ReportData): string {

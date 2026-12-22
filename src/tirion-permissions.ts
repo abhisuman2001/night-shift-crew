@@ -1,6 +1,6 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join } from "node:path";
 import { trimEdges, trimTrailing } from "./trim.js";
 
 /**
@@ -59,7 +59,7 @@ function normalizePath(path: string): string {
  * with the label slugged. Throws when the clone has never run under Tirion, since its folder does not exist yet.
  */
 export function workspaceDirFor(registry: string, clone: string): string {
-  const wanted = normalizePath(resolve(clone));
+  const wanted = normalizePath(clone);
   for (const block of registry.split(/^\[\[workspaces\]\]$/m).slice(1)) {
     const displays = [...block.matchAll(/display = '([^']*)'/g)].map((match) => normalizePath(match[1] ?? ""));
     const id = /^id = "([^"]+)"/m.exec(block)?.[1];

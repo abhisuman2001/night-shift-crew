@@ -30,6 +30,17 @@ describe("Reporter", () => {
     expect(data.sonar).toEqual({ before: 66, after: 51 });
   });
 
+  it("shift 2: planned pacing is not a stall, and each kill is reported as killed and restarted, not unexpected", () => {
+    const data = buildReport(shift2, "2026-12-21T1513Z");
+    const wrong = data.wentWrong.map((line) => line.text);
+    expect(wrong.some((text) => text.includes("stalled"))).toBe(false);
+    expect(wrong.some((text) => text.includes("nothing restarted"))).toBe(false);
+    expect(data.restarts[0]?.text).toContain("killed at 17:19:09Z without shift.ended, restarted at 17:19:49Z");
+    expect(data.restarts[1]?.text).toContain("killed at 17:45:28Z without shift.ended, restarted at 17:45:45Z");
+    const markdown = renderMarkdown(data);
+    expect(markdown).toContain("Shift ran 15:13Z to 22:13Z (7h 00m); issues worked 15:13Z to 19:53Z (4h 40m active)");
+  });
+
   it("shift 2: says the cap of 12 was reached and when new work stopped, and never says no crashes", () => {
     const data = buildReport(shift2, "2026-12-21T1513Z");
     expect(data.cap.reached).toBe(true);
@@ -44,7 +55,7 @@ describe("Reporter", () => {
   it("shift 1: finds the 2h 24m push stall, the unexpected stop, and the issue that never finished", () => {
     const data = buildReport(shift1, "2026-12-21T0624Z");
     const wrong = data.wentWrong.map((line) => line.text);
-    expect(wrong.some((text) => text.includes("AaKMyGAfzAHrD9iMiHDn at pushing the branch stalled for 2h 24m"))).toBe(true);
+    expect(wrong.some((text) => text.includes("AaKMyGAfzAHrD9iMiHDn stalled for 2h 24m at pushing the branch"))).toBe(true);
     expect(wrong.some((text) => text.includes("a process stopped at 11:45:54Z without logging shift.ended"))).toBe(true);
     expect(wrong.some((text) => text.includes("AaKMyGAfzAHrD9iMiHDn started pushing the branch at 09:21:29Z and never finished that step"))).toBe(true);
     // First phase=before of the shift is 204 (06:34Z); the next one, 71 at 06:44Z, is a sharp drop the report does not explain.
