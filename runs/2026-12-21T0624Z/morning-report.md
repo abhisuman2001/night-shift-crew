@@ -2,19 +2,11 @@
 
 6 fixes merged · 1 failed · 4 crashes survived · 2 things need you
 Sonar open issues 204 → 66 · Tirion cost tonight $0.0226 (measured)
-Issues ran 06:34Z to 08:57Z (2h 23m)
+Shift ran 06:24Z to 14:43Z (8h 19m); issues worked 06:34Z to 08:57Z (2h 23m active)
 
 ## What went wrong
-- a process stopped at 06:24:40Z without logging shift.ended
-- a process stopped at 06:38:17Z without logging shift.ended
-- AaKMyGA2zAHrD9iMiHD4 stalled for 24m: only heartbeats from 06:46:09Z to 07:09:53Z
-- a process stopped at 07:12:19Z without logging shift.ended
-- AaKMyGA2zAHrD9iMiHD4 stalled for 25m: only heartbeats from 07:16:13Z to 07:40:54Z
-- the shift stalled for 22m: only heartbeats from 07:44:25Z to 08:05:55Z
-- the shift stalled for 22m: only heartbeats from 08:08:57Z to 08:30:56Z
-- the shift stalled for 22m: only heartbeats from 08:58:45Z to 09:20:57Z
-- AaKMyGAfzAHrD9iMiHDn at pushing the branch stalled for 2h 24m: only heartbeats from 09:21:29Z to 11:45:54Z
-- a process stopped at 11:45:54Z without logging shift.ended
+- AaKMyGAfzAHrD9iMiHDn stalled for 2h 24m at pushing the branch: never finished, only heartbeats from 09:21:29Z to 11:45:54Z
+- a process stopped at 11:45:54Z without logging shift.ended, and nothing restarted within 30 minutes
 - AaKMyGAfzAHrD9iMiHDn started at 09:20Z and never finished
 - AaKMyGAfzAHrD9iMiHDn started pushing the branch at 09:21:29Z and never finished that step
 
@@ -30,10 +22,10 @@ Issues ran 06:34Z to 08:57Z (2h 23m)
 - AaKMyGAbzAHrD9iMiHDX merged · $0.0030
 
 ## Crashes and restarts
-- restarted at 06:34:31Z; the process before it stopped at 06:24:40Z without shift.ended; nothing was in flight
-- restarted at 06:44:51Z; the process before it stopped at 06:38:17Z without shift.ended; nothing was in flight
-- restarted at 07:15:52Z; the process before it stopped at 07:12:19Z without shift.ended; AaKMyGA2zAHrD9iMiHD4 resumed at creating the branch, outcome: failed
-- restarted at 14:43:38Z; the process before it stopped at 11:45:54Z without shift.ended; nothing was in flight
+- killed at 06:24:40Z without shift.ended, restarted at 06:34:31Z; nothing was in flight
+- killed at 06:38:17Z without shift.ended, restarted at 06:44:51Z; nothing was in flight
+- killed at 07:12:19Z without shift.ended, restarted at 07:15:52Z; AaKMyGA2zAHrD9iMiHD4 resumed at creating the branch, issue failed
+- killed at 11:45:54Z without shift.ended, restarted at 14:43:38Z; nothing was in flight
 
 ## Resumes
 - AaKMyGA2zAHrD9iMiHD4 resumed at creating the branch
