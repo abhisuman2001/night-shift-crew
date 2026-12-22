@@ -1,4 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
+import { win32 } from "node:path";
 
 export interface CommandResult {
   readonly code: number;
@@ -41,10 +42,16 @@ export const GIT_CREDENTIAL_ENV: Readonly<Record<string, string>> = {
 
 const POSIX = process.platform !== "win32";
 
+/** Absolute path to a Windows system tool under SystemRoot (C:\Windows when unset), so no bare name is looked up on PATH. */
+export function windowsTool(relative: string, env: NodeJS.ProcessEnv = process.env): string {
+  const root = env.SystemRoot;
+  return win32.join(root === undefined || root === "" ? "C:\\Windows" : root, relative);
+}
+
 /** Windows: lists every descendant of a pid by walking Win32_Process parent links. Empty when the query fails. */
 function windowsDescendants(pid: number): number[] {
   const script = "Get-CimInstance Win32_Process | ForEach-Object { \"$($_.ProcessId) $($_.ParentProcessId)\" }";
-  const listing = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], {
+  const listing = spawnSync(windowsTool("System32\\WindowsPowerShell\\v1.0\\powershell.exe"), ["-NoProfile", "-NonInteractive", "-Command", script], {
     encoding: "utf8",
     windowsHide: true,
     timeout: 10_000,
@@ -88,7 +95,7 @@ function killTree(pid: number | undefined): void {
     return;
   }
   const descendants = windowsDescendants(pid);
-  spawn("taskkill", ["/pid", String(pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" }).on("error", () => undefined);
+  spawn(windowsTool("System32\\taskkill.exe"), ["/pid", String(pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" }).on("error", () => undefined);
   for (const target of [pid, ...descendants]) {
     try {
       process.kill(target, "SIGKILL");

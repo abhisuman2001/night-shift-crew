@@ -2,7 +2,7 @@ import { readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { runOrThrow, runProcess, timeoutFor } from "../src/clients/exec.js";
+import { runOrThrow, runProcess, timeoutFor, windowsTool } from "../src/clients/exec.js";
 
 const alive = (pid: number): boolean => {
   try {
@@ -51,6 +51,14 @@ describe("timeouts and non-interactive env", () => {
   it("sets the non-interactive variables so no credential prompt can open", async () => {
     const result = await runProcess(process.execPath, ["-e", "process.stdout.write(process.env.GIT_TERMINAL_PROMPT + ',' + process.env.GH_PROMPT_DISABLED)"], process.cwd());
     expect(result.stdout).toBe("0,1");
+  });
+});
+
+describe("windowsTool", () => {
+  it("builds system tool paths under SystemRoot, falling back to C:\\Windows", () => {
+    expect(windowsTool("System32\\taskkill.exe", { SystemRoot: "D:\\WinRoot" })).toBe("D:\\WinRoot\\System32\\taskkill.exe");
+    expect(windowsTool("System32\\taskkill.exe", {})).toBe("C:\\Windows\\System32\\taskkill.exe");
+    expect(windowsTool("System32\\taskkill.exe", { SystemRoot: "" })).toBe("C:\\Windows\\System32\\taskkill.exe");
   });
 });
 
